@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VoiceFlowAI" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorBackground">@color/vf_bg_obsidian</item>
+        <item name="android:windowBackground">@color/vf_bg_obsidian</item>
+        <item name="android:statusBarColor">@color/vf_bg_obsidian</item>
+        <item name="android:navigationBarColor">@color/vf_bg_obsidian</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.VoiceFlowAI.Dialog" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.65</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

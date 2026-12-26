@@ -1,0 +1,48 @@
+package com.voiceflow.keyboard
+
+import com.voiceflow.keyboard.data.gemini.GeminiPromptBuilder
+import com.voiceflow.keyboard.util.FormatUtils
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GeminiPromptBuilderTest {
+
+    @Test
+    fun hinglishPromptEnforcesRomanScriptAndFillerRemoval() {
+        val prompt = GeminiPromptBuilder.buildSystemInstruction("Hinglish", "Clean")
+        assertTrue(prompt.contains("Roman (Latin) alphabet"))
+        assertTrue(prompt.contains("NEVER use Devanagari"))
+        assertTrue(prompt.contains("matlab"))
+        assertTrue(prompt.contains("ONLY the final converted text"))
+    }
+
+    @Test
+    fun bulletPointsToneAddsBulletFormattingInstruction() {
+        val prompt = GeminiPromptBuilder.buildSystemInstruction("English", "Bullet Points")
+        assertTrue(prompt.contains("bullet points"))
+        assertTrue(prompt.contains("'- '"))
+    }
+
+    @Test
+    fun marathiAndHindiEnforceDevanagari() {
+        val marathi = GeminiPromptBuilder.buildSystemInstruction("Marathi", "Formal")
+        val hindi = GeminiPromptBuilder.buildSystemInstruction("Hindi", "Casual")
+        assertTrue(marathi.contains("Devanagari"))
+        assertTrue(hindi.contains("Devanagari"))
+    }
+
+    @Test
+    fun formatDurationHandlesMinutesAndOverOneHour() {
+        assertEquals("00:00", FormatUtils.formatDuration(0L))
+        assertEquals("04:09", FormatUtils.formatDuration(249_000L))
+        assertEquals("1:05:03", FormatUtils.formatDuration((3600 + 300 + 3) * 1000L))
+    }
+
+    @Test
+    fun formatFileSizeFormatsCorrectly() {
+        assertEquals("512 B", FormatUtils.formatFileSize(512L))
+        assertEquals("1.0 KB", FormatUtils.formatFileSize(1024L))
+        assertEquals("5.00 MB", FormatUtils.formatFileSize(5L * 1024L * 1024L))
+    }
+}
