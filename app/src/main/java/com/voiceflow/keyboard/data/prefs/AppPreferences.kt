@@ -21,7 +21,8 @@ data class AppSettingsSnapshot(
     val autoCopyToClipboard: Boolean = true,
     val defaultWhisperBoost: Boolean = false,
     val activeWhisperBoost: Boolean = false,
-    val defaultKeyboardView: KeyboardMode = KeyboardMode.VOICE
+    val defaultKeyboardView: KeyboardMode = KeyboardMode.VOICE,
+    val autoCorrectEnabled: Boolean = false
 )
 
 class AppPreferences(context: Context) {
@@ -175,6 +176,13 @@ class AppPreferences(context: Context) {
         refreshSnapshot()
     }
 
+    fun isAutoCorrectEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_CORRECT, false)
+
+    fun setAutoCorrectEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_CORRECT, enabled).apply()
+        refreshSnapshot()
+    }
+
     fun refreshSnapshot() {
         _settingsFlow.value = readSnapshot()
     }
@@ -194,7 +202,8 @@ class AppPreferences(context: Context) {
             autoCopyToClipboard = isAutoCopyToClipboardEnabled(),
             defaultWhisperBoost = isDefaultWhisperBoostEnabled(),
             activeWhisperBoost = isActiveWhisperBoostEnabled(),
-            defaultKeyboardView = getDefaultKeyboardView()
+            defaultKeyboardView = getDefaultKeyboardView(),
+            autoCorrectEnabled = isAutoCorrectEnabled()
         )
     }
 
@@ -211,6 +220,7 @@ class AppPreferences(context: Context) {
         private const val KEY_DEFAULT_WHISPER_BOOST = "default_whisper_boost"
         private const val KEY_ACTIVE_WHISPER_BOOST = "active_whisper_boost"
         private const val KEY_DEFAULT_KEYBOARD_VIEW = "default_keyboard_view"
+        private const val KEY_AUTO_CORRECT = "auto_correct_enabled"
         private const val MAX_CUSTOM_LANGUAGES = 8
 
         @Volatile

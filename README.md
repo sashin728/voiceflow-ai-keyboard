@@ -19,9 +19,11 @@ https://github.com/sashin728/voiceflow-ai-keyboard/releases/latest/download/Vaan
   - Top bar chips: **`Hinglish` (default)**, `English`, `Casual Eng`, `Marathi`, `Hindi`, plus **`🌐 More`** for 16+ languages, custom typed languages, and tones (`Clean`, `Casual`, `Formal`, `Bullet Points`).
 - **Whisper Mode Boost (Dheemi Aawaz)**
   - Toggle directly on the Voice keyboard, Meeting tab, or Settings. Uses `AudioRecord` + hardware `AutomaticGainControl` & `NoiseSuppressor` (when supported) + real-time software dynamic gain boost and soft limiter to capture soft/whispered speech cleanly.
-- **Built-in Dark QWERTY Keyboard (STRICTLY NO Auto-Correct)**
-  - Clean `⌨️` button directly to the left of the center Mic switches seamlessly to a dark Gboard-style QWERTY layout (`1–0` row, single-tap Shift / double-tap Caps Lock, `?123` & `=\<` symbols/currency/emojis, hold-repeat Backspace, key-preview popup, dynamic Enter/Search/Send).
-  - Every key commits **strictly verbatim** — zero auto-correct, zero space replacement, zero forced auto-capitalization.
+- **Gboard-Style Multi-Touch QWERTY & Calculator Numpad**
+  - Clean `⌨️` button directly to the left of the center Mic switches seamlessly to a spacious **4-row QWERTY** layout (`q–p` with `1–0` top-right hints & long-press digits, single-tap Shift / double-tap Caps Lock, `?123` & `=\<` symbols/currency/emojis, hold-repeat Backspace, key-preview popup, dynamic Enter/Search/Send, and bottom `WindowInsets` safe-area padding).
+  - **Multi-touch two-thumb engine** (`VaaniFlowKeyCanvasView`) flushes overlapping thumb presses immediately with full-bleed hitboxes so rapid typing never drops a keystroke.
+  - **1-Tap `Paste` button** in both Voice and Typing strips, plus a persistent **`Auto: OFF` / `Auto: ON` toggle** (defaults to **`OFF`** for 100% verbatim Hinglish/Marathi typing; **`ON`** adds sentence auto-cap, offline English typo fixes, and a 1-tap `Undo` chip).
+  - **Big 3×4 Calculator Numpad** (with `+ - * /` left, `% _ ⌫ ↵` right, and `ABC` / `!?#` toggles) auto-opens for number/phone fields and is also available via `1234` in `?123`.
   - Choose your **Default Keyboard View** (`Voice (Mic)` or `QWERTY Keyboard`) in Settings.
 - **Meeting Notes & Summary Mode**
   - Dedicated **Meeting** tab for 30–60+ minute recordings with Pause/Resume/Stop controls and live timer notification.

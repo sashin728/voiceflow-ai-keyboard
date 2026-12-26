@@ -1,6 +1,8 @@
 package com.voiceflow.keyboard.ime
 
 import android.annotation.SuppressLint
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -9,6 +11,7 @@ import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -22,10 +25,11 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.PopupWindow
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.voiceflow.keyboard.R
 import com.voiceflow.keyboard.data.db.RecordingEntity
 import com.voiceflow.keyboard.data.db.VoiceFlowDatabase
@@ -49,12 +53,15 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-class VoiceFlowImeService : InputMethodService() {
+class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
 
     private lateinit var prefs: AppPreferences
     private lateinit var coordinator: TranscriptionCoordinator
     private val dao by lazy { VoiceFlowDatabase.getInstance(this).recordingDao() }
     private val keyboardState = KeyboardStateController()
+    private val clipboardManager by lazy {
+        getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    }
 
     private var uiScope: CoroutineScope? = null
     private var observationJob: Job? = null
@@ -62,18 +69,25 @@ class VoiceFlowImeService : InputMethodService() {
     private var rootView: View? = null
     private var containerVoice: View? = null
     private var containerTyping: View? = null
-    private var qwertyRowsContainer: LinearLayout? = null
-    private var tvTypingModePill: TextView? = null
+    private var keyCanvasView: VaaniFlowKeyCanvasView? = null
 
     private var modeChipContainer: LinearLayout? = null
     private var panelVoice: View? = null
     private var panelMore: View? = null
     private var moreToneContainer: LinearLayout? = null
     private var moreLanguagesContainer: LinearLayout? = null
-    private var tvAutoDetectBadge: TextView? = null
     private var btnWhisperBoost: View? = null
     private var ivWhisperIcon: ImageView? = null
     private var tvWhisperLabel: TextView? = null
+    private var btnVoiceAutoToggle: TextView? = null
+    private var btnTypingAutoToggle: TextView? = null
+    private var btnVoicePaste: View? = null
+    private var ivVoicePaste: ImageView? = null
+    private var tvVoicePaste: TextView? = null
+    private var btnTypingPaste: View? = null
+    private var ivTypingPaste: ImageView? = null
+    private var tvTypingPaste: TextView? = null
+    private var btnTypingUndo: TextView? = null
     private var btnLeftKeyboard: View? = null
     private var tvTimer: TextView? = null
     private var tvStatus: TextView? = null
@@ -83,18 +97,24 @@ class VoiceFlowImeService : InputMethodService() {
     private var btnCancel: View? = null
     private var btnRetryLast: ImageButton? = null
 
-    private var keyPreviewPopup: PopupWindow? = null
-    private var keyPreviewText: TextView? = null
-
     private var isMorePanelOpen = false
     private var latestRetryable: RecordingEntity? = null
+    private var pendingUndo: AutoCorrectionResult? = null
 
-    private val repeatHandler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val clearUndoRunnable = Runnable { clearUndoChip() }
+    private val restoreVoiceStatusRunnable = Runnable {
+        renderVoiceState(VoiceFlowController.uiState.value)
+    }
     private val backspaceRepeatRunnable = object : Runnable {
         override fun run() {
             performBackspace()
-            repeatHandler.postDelayed(this, BACKSPACE_REPEAT_MS)
+            mainHandler.postDelayed(this, BACKSPACE_REPEAT_MS)
         }
+    }
+
+    private val clipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
+        renderPasteButtons()
     }
 
     private val imeCommitter: (String) -> Boolean = { text ->
@@ -117,20 +137,37 @@ class VoiceFlowImeService : InputMethodService() {
         val root = layoutInflater.inflate(R.layout.keyboard_voiceflow, null)
         rootView = root
 
+        // Apply bottom system navigation bar inset so Android's hide-keyboard arrow (v)
+        // and IME switcher never overlap ?123 or the bottom row.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            view.setPadding(0, 0, 0, navBars.bottom)
+            insets
+        }
+
         containerVoice = root.findViewById(R.id.container_voice)
         containerTyping = root.findViewById(R.id.container_typing)
-        qwertyRowsContainer = root.findViewById(R.id.qwerty_rows_container)
-        tvTypingModePill = root.findViewById(R.id.tv_typing_mode_pill)
+        keyCanvasView = root.findViewById<VaaniFlowKeyCanvasView>(R.id.key_canvas_view).apply {
+            listener = this@VoiceFlowImeService
+        }
 
         modeChipContainer = root.findViewById(R.id.mode_chip_container)
         panelVoice = root.findViewById(R.id.panel_voice)
         panelMore = root.findViewById(R.id.panel_more)
         moreToneContainer = root.findViewById(R.id.more_tone_container)
         moreLanguagesContainer = root.findViewById(R.id.more_languages_container)
-        tvAutoDetectBadge = root.findViewById(R.id.tv_auto_detect_badge)
         btnWhisperBoost = root.findViewById(R.id.btn_whisper_boost)
         ivWhisperIcon = root.findViewById(R.id.iv_whisper_icon)
         tvWhisperLabel = root.findViewById(R.id.tv_whisper_label)
+        btnVoiceAutoToggle = root.findViewById(R.id.btn_voice_auto_toggle)
+        btnTypingAutoToggle = root.findViewById(R.id.btn_typing_auto_toggle)
+        btnVoicePaste = root.findViewById(R.id.btn_voice_paste)
+        ivVoicePaste = root.findViewById(R.id.iv_voice_paste)
+        tvVoicePaste = root.findViewById(R.id.tv_voice_paste)
+        btnTypingPaste = root.findViewById(R.id.btn_typing_paste)
+        ivTypingPaste = root.findViewById(R.id.iv_typing_paste)
+        tvTypingPaste = root.findViewById(R.id.tv_typing_paste)
+        btnTypingUndo = root.findViewById(R.id.btn_typing_undo)
         btnLeftKeyboard = root.findViewById(R.id.btn_left_keyboard)
         tvTimer = root.findViewById(R.id.tv_timer)
         tvStatus = root.findViewById(R.id.tv_status)
@@ -140,18 +177,11 @@ class VoiceFlowImeService : InputMethodService() {
         btnCancel = root.findViewById(R.id.btn_cancel)
         btnRetryLast = root.findViewById(R.id.btn_retry_last)
 
-        initKeyPreviewPopup()
-
-        // Left-side keyboard icon switches directly to built-in QWERTY keyboard.
         btnLeftKeyboard?.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            switchKeyboardMode(KeyboardMode.TYPING)
+            switchKeyboardMode(KeyboardMode.TYPING, KeyPage.LETTERS)
         }
         root.findViewById<View>(R.id.btn_to_voice).setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            switchKeyboardMode(KeyboardMode.VOICE)
-        }
-        tvTypingModePill?.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             switchKeyboardMode(KeyboardMode.VOICE)
         }
@@ -162,8 +192,13 @@ class VoiceFlowImeService : InputMethodService() {
             showImePicker()
         }
 
-        tvAutoDetectBadge?.setOnClickListener { toggleMorePanel(true) }
         btnWhisperBoost?.setOnClickListener { handleWhisperBoostToggle(it) }
+        btnVoiceAutoToggle?.setOnClickListener { handleAutoCorrectToggle(it) }
+        btnTypingAutoToggle?.setOnClickListener { handleAutoCorrectToggle(it) }
+        btnVoicePaste?.setOnClickListener { handlePasteTap(it) }
+        btnTypingPaste?.setOnClickListener { handlePasteTap(it) }
+        btnTypingUndo?.setOnClickListener { handleUndoAutoCorrection(it) }
+
         root.findViewById<View>(R.id.btn_more_done).setOnClickListener { toggleMorePanel(false) }
         root.findViewById<View>(R.id.btn_more_custom).setOnClickListener { openCustomLanguageSheet() }
 
@@ -183,20 +218,22 @@ class VoiceFlowImeService : InputMethodService() {
 
         root.findViewById<View>(R.id.btn_space).setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            commitVerbatimText(" ")
+            currentInputConnection?.commitText(" ", 1)
         }
-        attachBackspaceTouchListener(root.findViewById(R.id.btn_backspace))
+        attachVoiceBackspaceTouchListener(root.findViewById(R.id.btn_backspace))
         root.findViewById<View>(R.id.btn_enter).setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             performEnterAction()
         }
 
-        applyStartupKeyboardMode()
+        applyStartupModeForEditor(currentInputEditorInfo)
         renderModeChips()
         renderMorePanelContent()
         renderWhisperBoostPill()
+        renderAutoCorrectPills()
+        renderPasteButtons()
         renderVoiceState(VoiceFlowController.uiState.value)
-        renderTypingKeyboard()
+        syncKeyCanvas()
         applyKeyboardModeVisibility()
 
         return root
@@ -206,46 +243,106 @@ class VoiceFlowImeService : InputMethodService() {
         super.onStartInputView(info, restarting)
         VoiceFlowController.registerImeCommitter(imeCommitter)
         prefs.refreshSnapshot()
+        try {
+            clipboardManager?.addPrimaryClipChangedListener(clipChangedListener)
+        } catch (_: Exception) {
+        }
+        clearUndoChip()
         if (!restarting) {
-            applyStartupKeyboardMode()
+            applyStartupModeForEditor(info)
+        } else if (isNumericEditor(info)) {
+            keyboardState.switchToTyping()
+            keyboardState.setPage(KeyPage.NUMPAD)
         }
         toggleMorePanel(false)
+        renderAutoCorrectPills()
+        renderPasteButtons()
         applyKeyboardModeVisibility()
-        renderTypingKeyboard()
+        syncKeyCanvas()
+        rootView?.let { ViewCompat.requestApplyInsets(it) }
         startObservers()
     }
 
+    override fun onWindowShown() {
+        super.onWindowShown()
+        rootView?.let { ViewCompat.requestApplyInsets(it) }
+        renderPasteButtons()
+    }
+
     override fun onFinishInputView(finishingInput: Boolean) {
-        dismissKeyPreview()
+        keyCanvasView?.releasePopups()
+        mainHandler.removeCallbacks(backspaceRepeatRunnable)
+        mainHandler.removeCallbacks(clearUndoRunnable)
+        mainHandler.removeCallbacks(restoreVoiceStatusRunnable)
+        try {
+            clipboardManager?.removePrimaryClipChangedListener(clipChangedListener)
+        } catch (_: Exception) {
+        }
         VoiceFlowController.unregisterImeCommitter(imeCommitter)
-        repeatHandler.removeCallbacks(backspaceRepeatRunnable)
         stopObservers()
         super.onFinishInputView(finishingInput)
     }
 
     override fun onDestroy() {
-        dismissKeyPreview()
-        keyPreviewPopup = null
-        keyPreviewText = null
+        keyCanvasView?.releasePopups()
+        mainHandler.removeCallbacks(backspaceRepeatRunnable)
+        mainHandler.removeCallbacks(clearUndoRunnable)
+        mainHandler.removeCallbacks(restoreVoiceStatusRunnable)
+        try {
+            clipboardManager?.removePrimaryClipChangedListener(clipChangedListener)
+        } catch (_: Exception) {
+        }
         VoiceFlowController.unregisterImeCommitter(imeCommitter)
-        repeatHandler.removeCallbacks(backspaceRepeatRunnable)
         stopObservers()
         super.onDestroy()
     }
 
-    private fun applyStartupKeyboardMode() {
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
+    private fun isNumericEditor(info: EditorInfo?): Boolean {
+        if (info == null) return false
+        val cls = info.inputType and InputType.TYPE_MASK_CLASS
+        return cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
+    }
+
+    private fun applyStartupModeForEditor(info: EditorInfo?) {
         keyboardState.resetToDefaultVoice()
+        if (isNumericEditor(info)) {
+            // Automatically open the big Calculator Numpad for numeric/phone fields.
+            keyboardState.switchToTyping()
+            keyboardState.setPage(KeyPage.NUMPAD)
+            return
+        }
         if (prefs.getDefaultKeyboardView() == KeyboardMode.TYPING) {
             keyboardState.switchToTyping()
+            keyboardState.setPage(KeyPage.LETTERS)
+            if (prefs.isAutoCorrectEnabled()) {
+                val before = currentInputConnection?.getTextBeforeCursor(16, 0)
+                if (AutoCorrectEngine.shouldAutoCapitalize(before)) {
+                    keyboardState.applyAutoCapIfLowercase()
+                }
+            }
         }
     }
 
-    private fun switchKeyboardMode(target: KeyboardMode) {
-        dismissKeyPreview()
-        repeatHandler.removeCallbacks(backspaceRepeatRunnable)
+    private fun switchKeyboardMode(target: KeyboardMode, page: KeyPage? = null) {
+        keyCanvasView?.releasePopups()
+        mainHandler.removeCallbacks(backspaceRepeatRunnable)
+        clearUndoChip()
         if (target == KeyboardMode.TYPING) {
             keyboardState.switchToTyping()
-            renderTypingKeyboard()
+            if (page != null) {
+                keyboardState.setPage(page)
+            } else if (isNumericEditor(currentInputEditorInfo)) {
+                keyboardState.setPage(KeyPage.NUMPAD)
+            }
+            if (keyboardState.keyPage == KeyPage.LETTERS && prefs.isAutoCorrectEnabled()) {
+                val before = currentInputConnection?.getTextBeforeCursor(16, 0)
+                if (AutoCorrectEngine.shouldAutoCapitalize(before)) {
+                    keyboardState.applyAutoCapIfLowercase()
+                }
+            }
+            syncKeyCanvas()
         } else {
             keyboardState.switchToVoice()
         }
@@ -256,344 +353,223 @@ class VoiceFlowImeService : InputMethodService() {
         val isTyping = keyboardState.mode == KeyboardMode.TYPING
         containerVoice?.visibility = if (isTyping) View.GONE else View.VISIBLE
         containerTyping?.visibility = if (isTyping) View.VISIBLE else View.GONE
-        renderTypingModePill()
-    }
-
-    private fun renderTypingModePill() {
-        val lang = prefs.getActiveLanguage()
-        tvTypingModePill?.text = "$lang  •  No Auto-Correct"
-    }
-
-    // ==================== QWERTY TYPING KEYBOARD (STRICT NO AUTO-CORRECT) ====================
-
-    private fun commitVerbatimText(text: String) {
-        currentInputConnection?.commitText(text, 1)
-    }
-
-    private fun initKeyPreviewPopup() {
-        val bubble = TextView(this).apply {
-            setBackgroundResource(R.drawable.bg_key_preview)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            minWidth = dp(46)
-            minHeight = dp(52)
-            setPadding(dp(8), dp(4), dp(8), dp(6))
-            elevation = dp(8).toFloat()
-        }
-        keyPreviewText = bubble
-        keyPreviewPopup = PopupWindow(bubble, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            isTouchable = false
-            isFocusable = false
-            isClippingEnabled = false
-            setBackgroundDrawable(null)
-        }
-    }
-
-    private fun showKeyPreview(anchor: View, label: String) {
-        val popup = keyPreviewPopup ?: return
-        val preview = keyPreviewText ?: return
-        val parent = rootView ?: return
-        if (!anchor.isAttachedToWindow || label.length > 2) return
-
-        preview.text = label
-        preview.measure(
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        )
-        val loc = IntArray(2)
-        anchor.getLocationInWindow(loc)
-        val popupWidth = maxOf(preview.measuredWidth, dp(46))
-        val popupHeight = maxOf(preview.measuredHeight, dp(52))
-        val x = loc[0] + (anchor.width - popupWidth) / 2
-        val y = loc[1] - popupHeight - dp(8)
-
-        try {
-            if (popup.isShowing) {
-                popup.update(x, y, popupWidth, popupHeight)
-            } else {
-                popup.width = popupWidth
-                popup.height = popupHeight
-                popup.showAtLocation(parent, Gravity.NO_GRAVITY, x, y)
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun dismissKeyPreview() {
-        try {
-            if (keyPreviewPopup?.isShowing == true) {
-                keyPreviewPopup?.dismiss()
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun renderTypingKeyboard() {
-        val container = qwertyRowsContainer ?: return
-        container.removeAllViews()
-        renderTypingModePill()
-
-        when (keyboardState.keyPage) {
-            KeyPage.LETTERS -> {
-                container.addView(buildCharRow(KeyboardStateController.NUMBER_ROW, heightDp = 38, textSizeSp = 15f, horizontalInsetDp = 0))
-                container.addView(buildCharRow(KeyboardStateController.LETTER_ROW_1, heightDp = 45, textSizeSp = 19f, horizontalInsetDp = 0))
-                container.addView(buildCharRow(KeyboardStateController.LETTER_ROW_2, heightDp = 45, textSizeSp = 19f, horizontalInsetDp = 16))
-                container.addView(buildRowWithModifiers(KeyboardStateController.LETTER_ROW_3, isLettersPage = true))
-                container.addView(buildBottomTypingRow(leftLabel = "?123", commaKey = ",", periodKey = "."))
-            }
-            KeyPage.SYMBOLS_1 -> {
-                container.addView(buildCharRow(KeyboardStateController.SYM1_ROW_1, heightDp = 38, textSizeSp = 15f, horizontalInsetDp = 0))
-                container.addView(buildCharRow(KeyboardStateController.SYM1_ROW_2, heightDp = 45, textSizeSp = 17f, horizontalInsetDp = 0))
-                container.addView(buildRowWithModifiers(KeyboardStateController.SYM1_ROW_3, isLettersPage = false))
-                container.addView(buildBottomTypingRow(leftLabel = "ABC", commaKey = ",", periodKey = "."))
-            }
-            KeyPage.SYMBOLS_2 -> {
-                container.addView(buildCharRow(KeyboardStateController.SYM2_ROW_1, heightDp = 38, textSizeSp = 16f, horizontalInsetDp = 0))
-                container.addView(buildCharRow(KeyboardStateController.SYM2_ROW_2, heightDp = 45, textSizeSp = 17f, horizontalInsetDp = 0))
-                container.addView(buildRowWithModifiers(KeyboardStateController.SYM2_ROW_3, isLettersPage = false))
-                container.addView(buildBottomTypingRow(leftLabel = "ABC", commaKey = "<", periodKey = ">"))
-            }
-        }
-    }
-
-    private fun buildCharRow(
-        keys: List<String>,
-        heightDp: Int,
-        textSizeSp: Float,
-        horizontalInsetDp: Int
-    ): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(horizontalInsetDp), 0, dp(horizontalInsetDp), 0)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(heightDp)
-            ).apply {
-                bottomMargin = dp(5)
-            }
-        }
-        keys.forEach { rawKey ->
-            row.addView(createCharKeyView(rawKey, textSizeSp, weight = 1f))
-        }
-        return row
-    }
-
-    private fun buildRowWithModifiers(keys: List<String>, isLettersPage: Boolean): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(45)
-            ).apply {
-                bottomMargin = dp(5)
-            }
-        }
-
-        val leftModifier: View = if (isLettersPage) {
-            ImageButton(this).apply {
-                val shiftState = keyboardState.shiftState
-                setBackgroundResource(
-                    when (shiftState) {
-                        ShiftState.CAPS_LOCK -> R.drawable.bg_qwerty_key_caps_lock
-                        ShiftState.SHIFT_ONCE -> R.drawable.bg_qwerty_key_shift_active
-                        ShiftState.LOWERCASE -> R.drawable.bg_qwerty_key_special
-                    }
-                )
-                setImageResource(
-                    when (shiftState) {
-                        ShiftState.CAPS_LOCK -> R.drawable.ic_kb_capslock
-                        ShiftState.SHIFT_ONCE -> R.drawable.ic_kb_shift_filled
-                        ShiftState.LOWERCASE -> R.drawable.ic_kb_shift
-                    }
-                )
-                contentDescription = "Shift"
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                setPadding(dp(10), dp(10), dp(10), dp(10))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.45f).apply {
-                    marginStart = dp(2)
-                    marginEnd = dp(3)
-                }
-                setOnClickListener {
-                    it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    keyboardState.onShiftTap(SystemClock.uptimeMillis())
-                    renderTypingKeyboard()
-                }
-            }
-        } else {
-            TextView(this).apply {
-                text = if (keyboardState.keyPage == KeyPage.SYMBOLS_1) "=\\<" else "?123"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(ContextCompat.getColor(context, R.color.vf_text_primary))
-                setBackgroundResource(R.drawable.bg_qwerty_key_special)
-                gravity = Gravity.CENTER
-                isClickable = true
-                isFocusable = true
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.45f).apply {
-                    marginStart = dp(2)
-                    marginEnd = dp(3)
-                }
-                setOnClickListener {
-                    it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    keyboardState.onShiftTap(SystemClock.uptimeMillis())
-                    renderTypingKeyboard()
-                }
-            }
-        }
-        row.addView(leftModifier)
-
-        keys.forEach { rawKey ->
-            val sizeSp = if (isLettersPage) 19f else 18f
-            row.addView(createCharKeyView(rawKey, sizeSp, weight = 1f))
-        }
-
-        val backspaceBtn = ImageButton(this).apply {
-            setBackgroundResource(R.drawable.bg_qwerty_key_special)
-            setImageResource(R.drawable.ic_kb_backspace)
-            contentDescription = "Backspace"
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.45f).apply {
-                marginStart = dp(3)
-                marginEnd = dp(2)
-            }
-        }
-        attachBackspaceTouchListener(backspaceBtn)
-        row.addView(backspaceBtn)
-
-        return row
-    }
-
-    private fun buildBottomTypingRow(
-        leftLabel: String,
-        commaKey: String,
-        periodKey: String
-    ): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(46)
+        rootView?.setBackgroundColor(
+            ContextCompat.getColor(
+                this,
+                if (isTyping) R.color.vf_qwerty_bg else R.color.vf_bg_obsidian
             )
-        }
-
-        val pageToggle = TextView(this).apply {
-            text = leftLabel
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(ContextCompat.getColor(context, R.color.vf_text_primary))
-            setBackgroundResource(R.drawable.bg_qwerty_key_special)
-            gravity = Gravity.CENTER
-            isClickable = true
-            isFocusable = true
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.45f).apply {
-                marginStart = dp(2)
-                marginEnd = dp(2)
-            }
-            setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                if (keyboardState.keyPage == KeyPage.LETTERS) {
-                    keyboardState.setPage(KeyPage.SYMBOLS_1)
-                } else {
-                    keyboardState.setPage(KeyPage.LETTERS)
-                }
-                renderTypingKeyboard()
-            }
-        }
-        row.addView(pageToggle)
-
-        row.addView(createCharKeyView(commaKey, 18f, weight = 0.95f))
-
-        val spaceBar = TextView(this).apply {
-            text = getString(R.string.kb_space)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(ContextCompat.getColor(context, R.color.vf_text_secondary))
-            setBackgroundResource(R.drawable.bg_qwerty_key)
-            gravity = Gravity.CENTER
-            isClickable = true
-            isFocusable = true
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 4.3f).apply {
-                marginStart = dp(3)
-                marginEnd = dp(3)
-            }
-            setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                commitVerbatimText(" ")
-            }
-        }
-        row.addView(spaceBar)
-
-        row.addView(createCharKeyView(periodKey, 18f, weight = 0.95f))
-
-        val enterBtn = ImageButton(this).apply {
-            setBackgroundResource(R.drawable.bg_key_enter)
-            setImageResource(resolveEnterActionIcon())
-            contentDescription = "Enter"
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(11), dp(11), dp(11), dp(11))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.45f).apply {
-                marginStart = dp(2)
-                marginEnd = dp(2)
-            }
-            setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                performEnterAction()
-            }
-        }
-        row.addView(enterBtn)
-
-        return row
+        )
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun createCharKeyView(rawKey: String, textSizeSp: Float, weight: Float): TextView {
-        val displayLabel = keyboardState.displayLabelForKey(rawKey)
-        return TextView(this).apply {
-            text = displayLabel
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
-            setTextColor(ContextCompat.getColor(context, R.color.vf_text_primary))
-            setBackgroundResource(R.drawable.bg_qwerty_key)
-            gravity = Gravity.CENTER
-            isClickable = true
-            isFocusable = false
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight).apply {
-                marginStart = dp(2)
-                marginEnd = dp(2)
-            }
-            setOnTouchListener { view, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        view.isPressed = true
-                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        showKeyPreview(view, keyboardState.displayLabelForKey(rawKey))
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        dismissKeyPreview()
-                        view.isPressed = false
-                        val prevShift = keyboardState.shiftState
-                        val literal = keyboardState.resolveAndConsumeKeyText(rawKey)
-                        commitVerbatimText(literal)
-                        if (prevShift != keyboardState.shiftState) {
-                            renderTypingKeyboard()
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_CANCEL -> {
-                        dismissKeyPreview()
-                        view.isPressed = false
-                        true
-                    }
-                    else -> false
-                }
+    private fun syncKeyCanvas() {
+        keyCanvasView?.updateState(
+            page = keyboardState.keyPage,
+            shift = keyboardState.shiftState,
+            enterIconResId = resolveEnterActionIcon(),
+            spaceText = getString(R.string.kb_space)
+        )
+    }
+
+    // ==================== VaaniFlowKeyListener (Multi-Touch Canvas) ====================
+
+    override fun onCommitChar(rawKey: String, fromLongPress: Boolean) {
+        val ic = currentInputConnection ?: return
+        clearUndoChip()
+        // When Auto: OFF (default), commit the exact character verbatim with zero modifications.
+        val literal = if (fromLongPress) rawKey else keyboardState.resolveAndConsumeKeyText(rawKey)
+        ic.commitText(literal, 1)
+
+        if (prefs.isAutoCorrectEnabled() && keyboardState.keyPage == KeyPage.LETTERS) {
+            if (literal == "." || literal == "?" || literal == "!") {
+                // Next Space or Enter will trigger sentence capitalization.
             }
         }
+        syncKeyCanvas()
+    }
+
+    override fun onSpace() {
+        val ic = currentInputConnection ?: return
+        if (!prefs.isAutoCorrectEnabled()) {
+            // Strictly verbatim space when Auto: OFF.
+            ic.commitText(" ", 1)
+            return
+        }
+
+        val before = ic.getTextBeforeCursor(40, 0)
+        val correction = AutoCorrectEngine.findCorrection(before, " ")
+        if (correction != null) {
+            ic.deleteSurroundingText(correction.originalWord.length, 0)
+            ic.commitText("${correction.correctedWord} ", 1)
+            showUndoChip(correction)
+        } else {
+            clearUndoChip()
+            ic.commitText(" ", 1)
+        }
+
+        val updatedBefore = ic.getTextBeforeCursor(16, 0)
+        if (AutoCorrectEngine.shouldAutoCapitalize(updatedBefore)) {
+            keyboardState.applyAutoCapIfLowercase()
+            syncKeyCanvas()
+        }
+    }
+
+    override fun onEnter() {
+        clearUndoChip()
+        performEnterAction()
+        if (prefs.isAutoCorrectEnabled() && keyboardState.keyPage == KeyPage.LETTERS) {
+            keyboardState.applyAutoCapIfLowercase()
+            syncKeyCanvas()
+        }
+    }
+
+    override fun onBackspace() {
+        clearUndoChip()
+        performBackspace()
+    }
+
+    override fun onShiftTap() {
+        clearUndoChip()
+        keyboardState.onShiftTap(SystemClock.uptimeMillis())
+        syncKeyCanvas()
+    }
+
+    override fun onSwitchPage(page: KeyPage) {
+        clearUndoChip()
+        keyboardState.setPage(page)
+        syncKeyCanvas()
+    }
+
+    // ==================== 1-Tap Paste & Auto-Correct Toggle ====================
+
+    private fun hasClipboardPlainText(): Boolean {
+        val cm = clipboardManager ?: return false
+        if (!cm.hasPrimaryClip()) return false
+        val desc = cm.primaryClipDescription ?: return false
+        return desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+            desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
+    }
+
+    private fun renderPasteButtons() {
+        val hasText = hasClipboardPlainText()
+        val bgRes = if (hasText) R.drawable.bg_paste_ready else R.drawable.bg_whisper_off
+        val tintColor = ContextCompat.getColor(
+            this,
+            if (hasText) R.color.vf_accent_cyan else R.color.vf_text_secondary
+        )
+
+        btnVoicePaste?.setBackgroundResource(bgRes)
+        ivVoicePaste?.setColorFilter(tintColor)
+        tvVoicePaste?.setTextColor(tintColor)
+
+        btnTypingPaste?.setBackgroundResource(bgRes)
+        ivTypingPaste?.setColorFilter(tintColor)
+        tvTypingPaste?.setTextColor(tintColor)
+    }
+
+    private fun handlePasteTap(anchor: View) {
+        anchor.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        val clipText = try {
+            val clip = clipboardManager?.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0).coerceToText(this)?.toString()
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+        if (clipText.isNullOrEmpty()) {
+            showEphemeralFeedback("Clipboard empty")
+            return
+        }
+        clearUndoChip()
+        currentInputConnection?.commitText(clipText, 1)
+    }
+
+    private fun showEphemeralFeedback(message: String) {
+        if (keyboardState.mode == KeyboardMode.TYPING) {
+            btnTypingUndo?.apply {
+                text = message
+                isClickable = false
+                visibility = View.VISIBLE
+            }
+            mainHandler.removeCallbacks(clearUndoRunnable)
+            mainHandler.postDelayed(clearUndoRunnable, 2000L)
+        } else {
+            tvStatus?.text = message
+            tvStatus?.setTextColor(ContextCompat.getColor(this, R.color.vf_warning))
+            mainHandler.removeCallbacks(restoreVoiceStatusRunnable)
+            mainHandler.postDelayed(restoreVoiceStatusRunnable, 2000L)
+        }
+    }
+
+    private fun handleAutoCorrectToggle(anchor: View) {
+        anchor.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        val next = !prefs.isAutoCorrectEnabled()
+        prefs.setAutoCorrectEnabled(next)
+        clearUndoChip()
+        if (next && keyboardState.mode == KeyboardMode.TYPING && keyboardState.keyPage == KeyPage.LETTERS) {
+            val before = currentInputConnection?.getTextBeforeCursor(16, 0)
+            if (AutoCorrectEngine.shouldAutoCapitalize(before)) {
+                keyboardState.applyAutoCapIfLowercase()
+                syncKeyCanvas()
+            }
+        } else if (!next && keyboardState.shiftState == ShiftState.SHIFT_ONCE) {
+            // Keep manual control clean when switching Auto: OFF.
+            syncKeyCanvas()
+        }
+        renderAutoCorrectPills()
+    }
+
+    private fun renderAutoCorrectPills() {
+        val enabled = prefs.isAutoCorrectEnabled()
+        val label = if (enabled) "Auto: ON" else "Auto: OFF"
+        val bgRes = if (enabled) R.drawable.bg_auto_on else R.drawable.bg_whisper_off
+        val textColor = ContextCompat.getColor(
+            this,
+            if (enabled) R.color.vf_success else R.color.vf_text_secondary
+        )
+
+        btnVoiceAutoToggle?.apply {
+            text = label
+            setBackgroundResource(bgRes)
+            setTextColor(textColor)
+        }
+        btnTypingAutoToggle?.apply {
+            text = label
+            setBackgroundResource(bgRes)
+            setTextColor(textColor)
+        }
+    }
+
+    private fun showUndoChip(correction: AutoCorrectionResult) {
+        pendingUndo = correction
+        btnTypingUndo?.apply {
+            text = "Undo \"${correction.originalWord}\""
+            isClickable = true
+            visibility = View.VISIBLE
+        }
+        mainHandler.removeCallbacks(clearUndoRunnable)
+        mainHandler.postDelayed(clearUndoRunnable, UNDO_VISIBLE_MS)
+    }
+
+    private fun clearUndoChip() {
+        pendingUndo = null
+        mainHandler.removeCallbacks(clearUndoRunnable)
+        btnTypingUndo?.visibility = View.INVISIBLE
+    }
+
+    private fun handleUndoAutoCorrection(anchor: View) {
+        val undo = pendingUndo ?: return
+        anchor.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        val ic = currentInputConnection
+        if (ic != null) {
+            val deleteCount = undo.correctedWord.length + undo.trailingDelimiter.length
+            ic.deleteSurroundingText(deleteCount, 0)
+            ic.commitText("${undo.originalWord}${undo.trailingDelimiter}", 1)
+        }
+        clearUndoChip()
     }
 
     private fun resolveEnterActionIcon(): Int {
@@ -609,20 +585,20 @@ class VoiceFlowImeService : InputMethodService() {
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun attachBackspaceTouchListener(view: View) {
+    private fun attachVoiceBackspaceTouchListener(view: View) {
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.isPressed = true
                     v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     performBackspace()
-                    repeatHandler.removeCallbacks(backspaceRepeatRunnable)
-                    repeatHandler.postDelayed(backspaceRepeatRunnable, BACKSPACE_INITIAL_DELAY_MS)
+                    mainHandler.removeCallbacks(backspaceRepeatRunnable)
+                    mainHandler.postDelayed(backspaceRepeatRunnable, BACKSPACE_INITIAL_DELAY_MS)
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.isPressed = false
-                    repeatHandler.removeCallbacks(backspaceRepeatRunnable)
+                    mainHandler.removeCallbacks(backspaceRepeatRunnable)
                     true
                 }
                 else -> false
@@ -653,7 +629,7 @@ class VoiceFlowImeService : InputMethodService() {
                 if (enabled) R.color.vf_accent_cyan else R.color.vf_text_secondary
             )
         )
-        tvWhisperLabel?.text = if (enabled) "Whisper ON" else "Whisper Boost"
+        tvWhisperLabel?.text = if (enabled) "Whisper ON" else "Whisper"
         tvWhisperLabel?.setTextColor(
             ContextCompat.getColor(
                 this,
@@ -676,9 +652,8 @@ class VoiceFlowImeService : InputMethodService() {
                 prefs.settingsFlow.collectLatest {
                     renderModeChips()
                     renderMorePanelContent()
-                    renderAutoDetectBadge()
                     renderWhisperBoostPill()
-                    renderTypingModePill()
+                    renderAutoCorrectPills()
                 }
             }
             launch {
@@ -757,6 +732,8 @@ class VoiceFlowImeService : InputMethodService() {
                     )
                 }
             }
+        } else {
+            toggleMorePanel(true)
         }
     }
 
@@ -774,13 +751,13 @@ class VoiceFlowImeService : InputMethodService() {
                 notifyWhenCopiedOutsideIme = true
             )
         } else {
-            tvStatus?.text = "No failed recording to retry"
-            tvStatus?.setTextColor(ContextCompat.getColor(this, R.color.vf_text_secondary))
+            showEphemeralFeedback("No failed recording to retry")
         }
     }
 
     private fun renderVoiceState(state: VoiceUiState) {
-        renderAutoDetectBadge()
+        val lang = prefs.getActiveLanguage()
+        val tone = prefs.getActiveTone()
         when (state) {
             is VoiceUiState.Idle -> {
                 btnMic?.setBackgroundResource(R.drawable.bg_mic_idle)
@@ -798,7 +775,7 @@ class VoiceFlowImeService : InputMethodService() {
                 tvStatus?.text = when {
                     !PermissionHelper.hasRecordAudioPermission(this) -> getString(R.string.kb_status_no_mic)
                     prefs.getApiKey().isBlank() -> getString(R.string.kb_status_no_key)
-                    else -> getString(R.string.kb_status_ready)
+                    else -> "Auto-Detect • $lang • $tone"
                 }
                 tvStatus?.setTextColor(
                     ContextCompat.getColor(
@@ -905,12 +882,6 @@ class VoiceFlowImeService : InputMethodService() {
                 tvStatus?.setTextColor(ContextCompat.getColor(this, R.color.vf_text_secondary))
             }
         }
-    }
-
-    private fun renderAutoDetectBadge() {
-        val lang = prefs.getActiveLanguage()
-        val tone = prefs.getActiveTone()
-        tvAutoDetectBadge?.text = "Auto-Detect • $lang • $tone"
     }
 
     private fun updateRetryButtonHighlight(hasRetryable: Boolean) {
@@ -1135,6 +1106,7 @@ class VoiceFlowImeService : InputMethodService() {
 
     companion object {
         private const val BACKSPACE_INITIAL_DELAY_MS = 380L
-        private const val BACKSPACE_REPEAT_MS = 55L
+        private const val BACKSPACE_REPEAT_MS = 52L
+        private const val UNDO_VISIBLE_MS = 6_000L
     }
 }

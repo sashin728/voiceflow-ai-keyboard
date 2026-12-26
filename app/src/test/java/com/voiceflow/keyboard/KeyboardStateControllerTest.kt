@@ -72,4 +72,30 @@ class KeyboardStateControllerTest {
         controller.onShiftTap(1200L)
         assertEquals(KeyPage.SYMBOLS_1, controller.keyPage)
     }
+
+    @Test
+    fun topRowContainsGboardDigitHintsAndNumpadPageWorks() {
+        assertEquals("1", KeyboardStateController.TOP_ROW_DIGIT_HINTS["q"])
+        assertEquals("5", KeyboardStateController.TOP_ROW_DIGIT_HINTS["t"])
+        assertEquals("0", KeyboardStateController.TOP_ROW_DIGIT_HINTS["p"])
+        assertEquals(10, KeyboardStateController.TOP_ROW_DIGIT_HINTS.size)
+
+        val controller = KeyboardStateController()
+        controller.switchToTyping()
+        controller.setPage(KeyPage.NUMPAD)
+        assertEquals(KeyPage.NUMPAD, controller.keyPage)
+        assertEquals("7", controller.resolveAndConsumeKeyText("7"))
+    }
+
+    @Test
+    fun autoCapTriggersOnlyWhenExplicitlyCalledForAutoOn() {
+        val controller = KeyboardStateController()
+        controller.switchToTyping()
+        assertEquals(ShiftState.LOWERCASE, controller.shiftState)
+
+        controller.applyAutoCapIfLowercase()
+        assertEquals(ShiftState.SHIFT_ONCE, controller.shiftState)
+        assertEquals("H", controller.resolveAndConsumeKeyText("h"))
+        assertEquals(ShiftState.LOWERCASE, controller.shiftState)
+    }
 }
