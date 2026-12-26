@@ -12,7 +12,13 @@ interface RecordingDao {
     @Query("SELECT * FROM recordings ORDER BY createdAt DESC, id DESC")
     fun observeAll(): Flow<List<RecordingEntity>>
 
-    @Query("SELECT * FROM recordings WHERE status IN ('FAILED', 'PENDING') ORDER BY createdAt DESC, id DESC LIMIT 1")
+    @Query("SELECT * FROM recordings WHERE entryType = :entryType ORDER BY createdAt DESC, id DESC")
+    fun observeByType(entryType: String): Flow<List<RecordingEntity>>
+
+    @Query(
+        "SELECT * FROM recordings WHERE entryType = 'DICTATION' AND status IN ('FAILED', 'PENDING') " +
+            "ORDER BY createdAt DESC, id DESC LIMIT 1"
+    )
     fun observeLatestRetryable(): Flow<RecordingEntity?>
 
     @Query("SELECT * FROM recordings WHERE status IN ('FAILED', 'PENDING') ORDER BY createdAt ASC")
@@ -41,6 +47,21 @@ interface RecordingDao {
             "targetLanguage = :targetLanguage, tone = :tone WHERE id = :id"
     )
     suspend fun markCompleted(id: Long, transcript: String, targetLanguage: String, tone: String)
+
+    @Query(
+        "UPDATE recordings SET status = 'COMPLETED', meetingTitle = :meetingTitle, summaryText = :summary, " +
+            "keyPointsText = :keyPoints, actionItemsText = :actionItems, transcriptText = :transcript, " +
+            "errorMessage = NULL, targetLanguage = :targetLanguage WHERE id = :id"
+    )
+    suspend fun markMeetingCompleted(
+        id: Long,
+        meetingTitle: String,
+        summary: String,
+        keyPoints: String,
+        actionItems: String,
+        transcript: String,
+        targetLanguage: String
+    )
 
     @Query(
         "UPDATE recordings SET targetLanguage = :targetLanguage, tone = :tone, status = 'PENDING', errorMessage = NULL " +

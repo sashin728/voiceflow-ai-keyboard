@@ -9,6 +9,7 @@ import androidx.work.WorkManager
 import com.voiceflow.keyboard.data.db.VoiceFlowDatabase
 import com.voiceflow.keyboard.data.gemini.GeminiApiClient
 import com.voiceflow.keyboard.data.model.RecordingStatus
+import com.voiceflow.keyboard.data.model.RecordingType
 import com.voiceflow.keyboard.data.prefs.AppPreferences
 import com.voiceflow.keyboard.util.ClipboardHelper
 import com.voiceflow.keyboard.util.NotificationHelper
@@ -23,8 +24,8 @@ import java.io.File
 import java.util.Collections
 
 /**
- * Coordinates Gemini API transcription jobs with save-first persistence, in-flight deduplication,
- * clipboard fallback, notifications, and WorkManager offline retry scheduling.
+ * Coordinates Gemini API transcription and Meeting Notes summarization jobs with save-first
+ * persistence, in-flight deduplication, clipboard fallback, notifications, and WorkManager retries.
  */
 class TranscriptionCoordinator(context: Context) {
 
@@ -94,19 +95,20 @@ class TranscriptionCoordinator(context: Context) {
         notifyWhenCopiedOutsideIme: Boolean
     ): Result<String> {
         if (!inFlightIds.add(recordingId)) {
-            return Result.failure(IllegalStateException("Recording is already being converted."))
+            return Result.failure(IllegalStateException("Recording is already being processed."))
         }
 
         try {
             val record = dao.getById(recordingId)
                 ?: return Result.failure(IllegalStateException("Recording not found."))
 
+            val isMeeting = record.entryType == RecordingType.MEETING
             val audioFile = File(record.audioFilePath)
             if (!audioFile.exists() || audioFile.length() == 0L) {
                 val msg = "Audio file missing or empty."
                 dao.updateStatus(recordingId, RecordingStatus.FAILED, msg)
                 if (updateKeyboardUi) {
-                    VoiceFlowController.setUiState(VoiceUiState.Failed(recordingId, msg))
+                    VoiceFlowController.setUiState(VoiceUiState.Failed(recordingId, msg, record.entryType))
                 }
                 return Result.failure(IllegalStateException(msg))
             }
@@ -116,7 +118,7 @@ class TranscriptionCoordinator(context: Context) {
                 val msg = "Gemini API key missing — add it in Settings."
                 dao.updateStatus(recordingId, RecordingStatus.FAILED, msg)
                 if (updateKeyboardUi) {
-                    VoiceFlowController.setUiState(VoiceUiState.Failed(recordingId, msg))
+                    VoiceFlowController.setUiState(VoiceUiState.Failed(recordingId, msg, record.entryType))
                 }
                 return Result.failure(IllegalStateException(msg))
             }
@@ -127,12 +129,46 @@ class TranscriptionCoordinator(context: Context) {
                     VoiceUiState.Converting(
                         recordingId = recordingId,
                         targetLanguage = record.targetLanguage,
-                        tone = record.tone
+                        tone = record.tone,
+                        entryType = record.entryType
                     )
                 )
             }
 
             val model = prefs.getSelectedModel()
+
+            if (isMeeting) {
+                val notes = geminiClient.summarizeMeetingAudio(
+                    apiKey = apiKey,
+                    model = model,
+                    audioFile = audioFile,
+                    targetLanguage = record.targetLanguage,
+                    whisperBoostUsed = record.whisperBoostUsed
+                )
+                if (notes.summary.isBlank() && notes.transcript.isBlank()) {
+                    val msg = "No clear speech detected — tap Retry to try again."
+                    dao.updateStatus(recordingId, RecordingStatus.FAILED, msg)
+                    return Result.failure(IllegalStateException(msg))
+                }
+
+                val resolvedTitle = record.meetingTitle?.takeIf { it.isNotBlank() } ?: notes.title
+                dao.markMeetingCompleted(
+                    id = recordingId,
+                    meetingTitle = resolvedTitle,
+                    summary = notes.summary,
+                    keyPoints = notes.keyPoints.joinToString("\n"),
+                    actionItems = notes.actionItems.joinToString("\n"),
+                    transcript = notes.transcript,
+                    targetLanguage = record.targetLanguage
+                )
+
+                if (notifyWhenCopiedOutsideIme) {
+                    NotificationHelper.showMeetingReadyNotification(appContext, resolvedTitle, notes.summary)
+                }
+                return Result.success(notes.summary)
+            }
+
+            // Standard Dictation pipeline
             val result = geminiClient.transcribeAudio(
                 apiKey = apiKey,
                 model = model,
@@ -147,12 +183,11 @@ class TranscriptionCoordinator(context: Context) {
                 val msg = "No clear speech detected — tap Retry to try again."
                 dao.updateStatus(recordingId, RecordingStatus.FAILED, msg)
                 if (updateKeyboardUi) {
-                    VoiceFlowController.setUiState(VoiceUiState.Failed(recordingId, msg))
+                    VoiceFlowController.setUiState(VoiceUiState.Failed(recordingId, msg, record.entryType))
                 }
                 return Result.failure(IllegalStateException(msg))
             }
 
-            // Always persist transcript in Room DB before attempting delivery.
             dao.markCompleted(
                 id = recordingId,
                 transcript = transcript,
@@ -188,7 +223,7 @@ class TranscriptionCoordinator(context: Context) {
                     "Copied to clipboard & saved"
                 }
                 VoiceFlowController.setUiState(
-                    VoiceUiState.Success(recordingId, statusMsg, insertedIntoField)
+                    VoiceUiState.Success(recordingId, statusMsg, insertedIntoField, record.entryType)
                 )
                 scope.launch {
                     delay(2600L)
@@ -201,7 +236,7 @@ class TranscriptionCoordinator(context: Context) {
 
             return Result.success(transcript)
         } catch (e: Exception) {
-            // Never delete the audio file on failure! Keep it safely marked FAILED for 1-tap retry.
+            // Never delete audio on failure! Keep safely marked FAILED for 1-tap retry.
             val errMsg = (e.message ?: "Conversion failed — check internet and tap Retry.")
                 .take(240)
             dao.updateStatus(recordingId, RecordingStatus.FAILED, errMsg)
@@ -238,7 +273,7 @@ class TranscriptionCoordinator(context: Context) {
                 dao.updateStatus(
                     item.id,
                     RecordingStatus.PENDING,
-                    "Interrupted while converting — queued to retry."
+                    "Interrupted while processing — queued to retry."
                 )
             }
 
@@ -249,7 +284,7 @@ class TranscriptionCoordinator(context: Context) {
     }
 
     companion object {
-        private const val UNIQUE_RETRY_WORK = "voiceflow_retry_pending_recordings"
+        private const val UNIQUE_RETRY_WORK = "vaaniflow_retry_pending_recordings"
 
         @Volatile
         private var INSTANCE: TranscriptionCoordinator? = null

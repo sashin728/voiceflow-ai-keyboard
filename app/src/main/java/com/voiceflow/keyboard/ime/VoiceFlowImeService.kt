@@ -31,6 +31,7 @@ import com.voiceflow.keyboard.data.db.RecordingEntity
 import com.voiceflow.keyboard.data.db.VoiceFlowDatabase
 import com.voiceflow.keyboard.data.model.OutputModes
 import com.voiceflow.keyboard.data.model.OutputTone
+import com.voiceflow.keyboard.data.model.RecordingType
 import com.voiceflow.keyboard.data.prefs.AppPreferences
 import com.voiceflow.keyboard.service.TranscriptionCoordinator
 import com.voiceflow.keyboard.service.VoiceFlowController
@@ -73,6 +74,7 @@ class VoiceFlowImeService : InputMethodService() {
     private var btnWhisperBoost: View? = null
     private var ivWhisperIcon: ImageView? = null
     private var tvWhisperLabel: TextView? = null
+    private var btnLeftKeyboard: View? = null
     private var tvTimer: TextView? = null
     private var tvStatus: TextView? = null
     private var btnMic: ImageButton? = null
@@ -129,6 +131,7 @@ class VoiceFlowImeService : InputMethodService() {
         btnWhisperBoost = root.findViewById(R.id.btn_whisper_boost)
         ivWhisperIcon = root.findViewById(R.id.iv_whisper_icon)
         tvWhisperLabel = root.findViewById(R.id.tv_whisper_label)
+        btnLeftKeyboard = root.findViewById(R.id.btn_left_keyboard)
         tvTimer = root.findViewById(R.id.tv_timer)
         tvStatus = root.findViewById(R.id.tv_status)
         btnMic = root.findViewById(R.id.btn_mic)
@@ -139,8 +142,8 @@ class VoiceFlowImeService : InputMethodService() {
 
         initKeyPreviewPopup()
 
-        // Voice <-> Typing 1-tap toggles
-        root.findViewById<View>(R.id.btn_to_typing).setOnClickListener {
+        // Left-side keyboard icon switches directly to built-in QWERTY keyboard.
+        btnLeftKeyboard?.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             switchKeyboardMode(KeyboardMode.TYPING)
         }
@@ -188,6 +191,7 @@ class VoiceFlowImeService : InputMethodService() {
             performEnterAction()
         }
 
+        applyStartupKeyboardMode()
         renderModeChips()
         renderMorePanelContent()
         renderWhisperBoostPill()
@@ -203,8 +207,7 @@ class VoiceFlowImeService : InputMethodService() {
         VoiceFlowController.registerImeCommitter(imeCommitter)
         prefs.refreshSnapshot()
         if (!restarting) {
-            // Keep Voice mode as the default view whenever the keyboard opens.
-            keyboardState.resetToDefaultVoice()
+            applyStartupKeyboardMode()
         }
         toggleMorePanel(false)
         applyKeyboardModeVisibility()
@@ -228,6 +231,13 @@ class VoiceFlowImeService : InputMethodService() {
         repeatHandler.removeCallbacks(backspaceRepeatRunnable)
         stopObservers()
         super.onDestroy()
+    }
+
+    private fun applyStartupKeyboardMode() {
+        keyboardState.resetToDefaultVoice()
+        if (prefs.getDefaultKeyboardView() == KeyboardMode.TYPING) {
+            keyboardState.switchToTyping()
+        }
     }
 
     private fun switchKeyboardMode(target: KeyboardMode) {
@@ -308,7 +318,6 @@ class VoiceFlowImeService : InputMethodService() {
                 popup.showAtLocation(parent, Gravity.NO_GRAVITY, x, y)
             }
         } catch (_: Exception) {
-            // Safely ignore if IME window token changed mid-touch.
         }
     }
 
@@ -501,7 +510,7 @@ class VoiceFlowImeService : InputMethodService() {
         row.addView(createCharKeyView(commaKey, 18f, weight = 0.95f))
 
         val spaceBar = TextView(this).apply {
-            text = "VoiceFlow"
+            text = getString(R.string.kb_space)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setTypeface(null, Typeface.BOLD)
             setTextColor(ContextCompat.getColor(context, R.color.vf_text_secondary))
@@ -515,7 +524,6 @@ class VoiceFlowImeService : InputMethodService() {
             }
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                // Strictly inserts a single space character — zero word auto-replacement!
                 commitVerbatimText(" ")
             }
         }
@@ -691,12 +699,16 @@ class VoiceFlowImeService : InputMethodService() {
 
     private fun handleMicTap() {
         btnMic?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        when (VoiceFlowController.uiState.value) {
+        when (val state = VoiceFlowController.uiState.value) {
             is VoiceUiState.Recording -> {
-                VoiceRecordingService.stop(this)
+                if (state.entryType == RecordingType.MEETING) {
+                    openCompanionTab(MainActivity.TAB_MEETING)
+                } else {
+                    VoiceRecordingService.stop(this)
+                }
             }
             is VoiceUiState.Converting -> {
-                // Prevent overlapping double-stops while Gemini processes the previous clip.
+                // Prevent overlapping double-stops while Gemini processes.
             }
             else -> {
                 if (!PermissionHelper.hasRecordAudioPermission(this)) {
@@ -716,7 +728,8 @@ class VoiceFlowImeService : InputMethodService() {
                     context = this,
                     language = prefs.getActiveLanguage(),
                     tone = prefs.getActiveTone(),
-                    whisperBoost = prefs.isActiveWhisperBoostEnabled()
+                    whisperBoost = prefs.isActiveWhisperBoostEnabled(),
+                    entryType = RecordingType.DICTATION
                 )
             }
         }
@@ -724,6 +737,10 @@ class VoiceFlowImeService : InputMethodService() {
 
     private fun handleStatusTap() {
         val state = VoiceFlowController.uiState.value
+        if (state is VoiceUiState.Recording && state.entryType == RecordingType.MEETING) {
+            openCompanionTab(MainActivity.TAB_MEETING)
+            return
+        }
         if (state is VoiceUiState.Failed) {
             if (!PermissionHelper.hasRecordAudioPermission(this)) {
                 openCompanionTab(MainActivity.TAB_SETUP)
@@ -774,7 +791,8 @@ class VoiceFlowImeService : InputMethodService() {
                 micHalo?.setBackgroundResource(R.drawable.bg_mic_halo_idle)
                 micHalo?.animate()?.scaleX(1f)?.scaleY(1f)?.alpha(1f)?.setDuration(180)?.start()
                 micProgress?.visibility = View.GONE
-                btnCancel?.visibility = View.INVISIBLE
+                btnCancel?.visibility = View.GONE
+                btnLeftKeyboard?.visibility = View.VISIBLE
                 tvTimer?.text = "00:00"
                 tvTimer?.setTextColor(ContextCompat.getColor(this, R.color.vf_text_secondary))
                 tvStatus?.text = when {
@@ -795,19 +813,31 @@ class VoiceFlowImeService : InputMethodService() {
             }
 
             is VoiceUiState.Recording -> {
+                val isMeeting = state.entryType == RecordingType.MEETING
                 btnMic?.setBackgroundResource(R.drawable.bg_mic_recording)
-                btnMic?.setImageResource(R.drawable.ic_kb_stop)
+                btnMic?.setImageResource(if (isMeeting) R.drawable.ic_kb_history else R.drawable.ic_kb_stop)
                 btnMic?.isEnabled = true
                 btnWhisperBoost?.isEnabled = false
                 btnWhisperBoost?.alpha = 0.75f
                 micHalo?.setBackgroundResource(R.drawable.bg_mic_halo_recording)
-                val pulseScale = 1.04f + (state.amplitude * 0.34f)
+                val pulseScale = if (state.isPaused) 1.0f else 1.04f + (state.amplitude * 0.34f)
                 micHalo?.animate()?.scaleX(pulseScale)?.scaleY(pulseScale)?.alpha(1f)?.setDuration(140)?.start()
                 micProgress?.visibility = View.GONE
-                btnCancel?.visibility = View.VISIBLE
+                if (isMeeting) {
+                    btnCancel?.visibility = View.GONE
+                    btnLeftKeyboard?.visibility = View.VISIBLE
+                    tvStatus?.text = if (state.isPaused) {
+                        "Meeting paused — tap to open"
+                    } else {
+                        "Meeting recording — tap to open"
+                    }
+                } else {
+                    btnLeftKeyboard?.visibility = View.GONE
+                    btnCancel?.visibility = View.VISIBLE
+                    tvStatus?.text = "${getString(R.string.kb_status_recording)}  Tap stop when done"
+                }
                 tvTimer?.text = FormatUtils.formatDuration(state.elapsedMs)
                 tvTimer?.setTextColor(ContextCompat.getColor(this, R.color.vf_recording_red))
-                tvStatus?.text = "${getString(R.string.kb_status_recording)}  Tap stop when done"
                 tvStatus?.setTextColor(Color.parseColor("#FDA4AF"))
             }
 
@@ -820,7 +850,8 @@ class VoiceFlowImeService : InputMethodService() {
                 micHalo?.setBackgroundResource(R.drawable.bg_mic_halo_idle)
                 micHalo?.animate()?.scaleX(1f)?.scaleY(1f)?.alpha(0.5f)?.setDuration(180)?.start()
                 micProgress?.visibility = View.VISIBLE
-                btnCancel?.visibility = View.INVISIBLE
+                btnCancel?.visibility = View.GONE
+                btnLeftKeyboard?.visibility = View.VISIBLE
                 tvTimer?.setTextColor(ContextCompat.getColor(this, R.color.vf_accent_cyan))
                 tvStatus?.text = "${getString(R.string.kb_status_converting)} (${state.targetLanguage})"
                 tvStatus?.setTextColor(ContextCompat.getColor(this, R.color.vf_accent_cyan))
@@ -835,7 +866,8 @@ class VoiceFlowImeService : InputMethodService() {
                 micHalo?.setBackgroundResource(R.drawable.bg_mic_halo_idle)
                 micHalo?.animate()?.scaleX(1f)?.scaleY(1f)?.alpha(1f)?.setDuration(180)?.start()
                 micProgress?.visibility = View.GONE
-                btnCancel?.visibility = View.INVISIBLE
+                btnCancel?.visibility = View.GONE
+                btnLeftKeyboard?.visibility = View.VISIBLE
                 tvTimer?.text = "00:00"
                 tvTimer?.setTextColor(ContextCompat.getColor(this, R.color.vf_success))
                 tvStatus?.text = "✓ ${state.message}"
@@ -851,7 +883,8 @@ class VoiceFlowImeService : InputMethodService() {
                 micHalo?.setBackgroundResource(R.drawable.bg_mic_halo_idle)
                 micHalo?.animate()?.scaleX(1f)?.scaleY(1f)?.alpha(1f)?.setDuration(180)?.start()
                 micProgress?.visibility = View.GONE
-                btnCancel?.visibility = View.INVISIBLE
+                btnCancel?.visibility = View.GONE
+                btnLeftKeyboard?.visibility = View.VISIBLE
                 tvTimer?.setTextColor(ContextCompat.getColor(this, R.color.vf_warning))
                 tvStatus?.text = "${getString(R.string.kb_status_failed)} • ${state.message.take(42)}"
                 tvStatus?.setTextColor(ContextCompat.getColor(this, R.color.vf_warning))
@@ -865,7 +898,8 @@ class VoiceFlowImeService : InputMethodService() {
                 btnWhisperBoost?.alpha = 1f
                 micHalo?.animate()?.scaleX(1f)?.scaleY(1f)?.alpha(1f)?.setDuration(150)?.start()
                 micProgress?.visibility = View.GONE
-                btnCancel?.visibility = View.INVISIBLE
+                btnCancel?.visibility = View.GONE
+                btnLeftKeyboard?.visibility = View.VISIBLE
                 tvTimer?.text = "00:00"
                 tvStatus?.text = getString(R.string.kb_status_cancelled)
                 tvStatus?.setTextColor(ContextCompat.getColor(this, R.color.vf_text_secondary))

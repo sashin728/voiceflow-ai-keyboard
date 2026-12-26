@@ -1,62 +1,49 @@
-# VoiceFlow AI Keyboard
+# VaaniFlow
 
-A production-ready Android custom voice keyboard (`InputMethodService`) and Jetpack Compose companion app built in Kotlin (Min SDK 26, Target SDK 35, Gradle Kotlin DSL). Designed for **hands-free long-form dictation (15–60+ minutes)** with zero data loss and direct **Gemini Developer API** audio-to-text + translation.
+An open-source, privacy-first Android voice keyboard and meeting notes app built in Kotlin (Min SDK 26, Target SDK 35, Jetpack Compose, `InputMethodService`, Room, ForegroundService, Gemini Developer API).
 
-## Highlights
+[![Download VaaniFlow.apk](https://img.shields.io/badge/Download-VaaniFlow.apk-6C7CFF?style=for-the-badge&logo=android&logoColor=white)](https://github.com/sashin728/voiceflow-ai-keyboard/releases/latest/download/VaaniFlow.apk)
 
-- **Dark Modern Voice Keyboard (`InputMethodService`)**
-  - Horizontal scrollable output mode bar: **`Hinglish` (default)**, `English`, `Casual Eng`, `Marathi`, `Hindi`, and **`🌐 More`** (16+ additional Indian & world languages, custom typed languages, and tones: `Clean`, `Casual`, `Formal`, `Bullet Points`).
-  - Input speech is always **Auto-Detect** (supports Hindi, Marathi, English, and seamless code-switching).
-  - Large hands-free **Tap-to-Record / Tap-to-Stop** button with live amplitude halo pulse, elapsed timer (`00:00` / `H:MM:SS`), **Cancel**, and **1-Tap Retry**.
-  - Bottom utility row: **`ABC`** (1-tap switch to built-in QWERTY typing mode), Switch Keyboard (`🌐`), History (`📋`), Retry Last (`↺`), `Space`, `⌫ Backspace` (tap + hold repeat), and `↵ Enter`.
-- **Built-in Dark QWERTY Keyboard (Strictly NO Auto-Correct)**
-  - 1-tap toggle between **Voice mode** (default on launch) and **Typing mode** (`ABC` / `🎙️ Voice`).
-  - Zero auto-correct, zero space word replacement, zero spell-check substitution, zero forced auto-capitalization — every key commits verbatim via `commitText`.
-  - Dedicated `1–0` number row, Gboard-style `#0F172A` / `#1E293B` dark keycaps, key-preview popup bubble, haptic feedback, single-tap Shift / double-tap Caps Lock, hold-repeat Backspace, symbols pages (`?123` & `=\<` with `₹`, `$`, punctuation, emojis), and dynamic Enter/Search/Send/Done action key.
+**1-Tap Direct Download (no GitHub login required):**
+https://github.com/sashin728/voiceflow-ai-keyboard/releases/latest/download/VaaniFlow.apk
+
+---
+
+## Features
+
+- **Hands-Free Voice Keyboard (`InputMethodService`)**
+  - Tap once to speak for 15–60+ minutes, tap Stop when done. Runs inside a dedicated microphone `ForegroundService` (`M4A / AAC`, 16 kHz, 32 kbps mono) so Android keeps recording even with the screen locked.
+  - **Wispr-style smart cleanup:** Automatically removes filler words (*"um"*, *"uh"*, *"matlab"*, *"kya bolte hain"*, *"basically"*), stutters, false starts, repeated phrases, and mid-sentence self-corrections — outputting only the clean intended message.
+- **Hinglish Default + Any-to-Any Language**
+  - Always **Auto-Detects** spoken Hindi, Marathi, English, or mixed code-switching.
+  - Top bar chips: **`Hinglish` (default)**, `English`, `Casual Eng`, `Marathi`, `Hindi`, plus **`🌐 More`** for 16+ languages, custom typed languages, and tones (`Clean`, `Casual`, `Formal`, `Bullet Points`).
 - **Whisper Mode Boost (Dheemi Aawaz)**
-  - Toggle pill directly on the Voice Keyboard (plus default toggle in **Settings**).
-  - Captures 16 kHz mono 16-bit PCM via `AudioRecord` with hardware `AutomaticGainControl` & `NoiseSuppressor` (when available), applies real-time software dynamic gain boost + noise-floor gating + soft limiter, and encodes to lightweight M4A/AAC inside the same save-first Foreground Service.
-  - Automatically appends a subtle soft-speech cue to the Gemini prompt when Whisper Boost was used.
-- **Long-Recording Reliability & Zero Data Loss**
-  - Dedicated microphone **Foreground Service** (`foregroundServiceType="microphone"`) with live elapsed timer notification, `Stop`/`Cancel` actions, and partial WakeLock.
-  - Compresses to **M4A / AAC (16 kHz, 32 kbps, mono)** — ~5 MB for 20 minutes of audio.
-  - **Save-First Room Database** (`recordings` table): persists audio in `filesDir/recordings/` and inserts the record *before* calling Gemini.
-  - Audio is never deleted on API failure/timeout; retries manually with 1 tap or automatically via **WorkManager** (`NetworkType.CONNECTED`).
-  - **Smart Text Delivery**: commits straight into the active field via `InputConnection.commitText`, saves to Room, copies to Clipboard as fallback, and notifies if you switched apps mid-conversion.
-- **Gemini Developer API Integration**
-  - Endpoint: `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`
-  - Default model: **`gemini-3.5-flash-lite`** (switchable to **`gemini-3.8-flash`** or any custom model ID in Settings).
-  - Does **not** send deprecated `temperature`, `top_p`, or `top_k` parameters.
-  - Streams **inline Base64 (`audio/mp4`)** for files ≤ 20 MB without OOM, and switches automatically to the **Gemini Files API resumable upload** for files > 20 MB (deletes the remote uploaded file after transcription succeeds).
-  - OkHttp timeouts: `connect = 30s`, `write = 120s`, `read = 300s`.
-- **Jetpack Compose Companion App (Material 3 Dark)**
-  - **Setup Tab**: One-tap grants for Microphone & Notification permissions, Enable Keyboard in Settings, Select VoiceFlow Keyboard, plus a live test scratchpad.
-  - **History & Backup Tab**: Filterable archive with playback & seek bar, Copy, Share, 1-Tap Retry, **Re-convert to any other language/tone** (reuses saved audio), and Delete.
-  - **Settings Tab**: API Key encrypted with **Android Keystore AES-256-GCM** (no deprecated `security-crypto`), **Test API Key** button, Model selector, Default Output Mode & Tone, Auto-Retry toggle, and Auto-Copy toggle.
+  - Toggle directly on the Voice keyboard, Meeting tab, or Settings. Uses `AudioRecord` + hardware `AutomaticGainControl` & `NoiseSuppressor` (when supported) + real-time software dynamic gain boost and soft limiter to capture soft/whispered speech cleanly.
+- **Built-in Dark QWERTY Keyboard (STRICTLY NO Auto-Correct)**
+  - Clean `⌨️` button directly to the left of the center Mic switches seamlessly to a dark Gboard-style QWERTY layout (`1–0` row, single-tap Shift / double-tap Caps Lock, `?123` & `=\<` symbols/currency/emojis, hold-repeat Backspace, key-preview popup, dynamic Enter/Search/Send).
+  - Every key commits **strictly verbatim** — zero auto-correct, zero space replacement, zero forced auto-capitalization.
+  - Choose your **Default Keyboard View** (`Voice (Mic)` or `QWERTY Keyboard`) in Settings.
+- **Meeting Notes & Summary Mode**
+  - Dedicated **Meeting** tab for 30–60+ minute recordings with Pause/Resume/Stop controls and live timer notification.
+  - Automatically generates and saves a structured **Summary**, **Key Points**, **Action Items**, and expandable **Full Clean Transcript** in your chosen language — with inline audio playback, Copy, Share, Retry, and Re-generate in another language.
+- **Offline Retry & Zero Data Loss**
+  - Every dictation and meeting recording is saved to local app storage and Room DB *before* calling Gemini. Audio is never deleted on failure; retry with 1 tap or automatically via WorkManager when internet returns.
+  - Uses **`gemini-3.5-flash-lite`** by default (switchable to **`gemini-3.8-flash`** or any custom model ID), inline Base64 ≤ 20 MB, and Gemini Files API resumable upload > 20 MB (auto-deleted remotely after success). No deprecated sampling parameters are sent.
 
-## Project Structure
+---
 
-```text
-app/src/main/java/com/voiceflow/keyboard/
-├── VoiceFlowApplication.kt
-├── data/
-│   ├── db/         # Room Entity, DAO, Database
-│   ├── gemini/     # GeminiPromptBuilder, GeminiApiClient (inline + Files API)
-│   ├── model/      # OutputModes, OutputTone, RecordingStatus
-│   └── prefs/      # SecureKeyStore (AndroidKeyStore AES-GCM), AppPreferences
-├── ime/            # VoiceFlowImeService (InputMethodService)
-├── service/        # VoiceRecordingService (FGS), TranscriptionCoordinator, VoiceFlowController
-├── ui/             # MainActivity, CustomLanguageActivity, theme, audio player, Setup/History/Settings screens
-├── util/           # FormatUtils, ClipboardHelper, NotificationHelper, PermissionHelper
-└── worker/         # RetryPendingRecordingsWorker (WorkManager)
-```
+## 4-Step Setup Guide (Bring Your Own Free Gemini API Key)
 
-## Download APK via GitHub Actions
+VaaniFlow is **100% BYOK (Bring Your Own Key)** — no API key is bundled in the app, and your key is encrypted locally with **Android Keystore AES-256-GCM**.
 
-1. Push to `main` (or trigger **Build VoiceFlow AI Keyboard APK** via `workflow_dispatch` in the **Actions** tab).
-2. Open the completed workflow run and download the artifact **`VoiceFlow-AI-Keyboard-APK`** (`app-debug.apk`).
+1. **Download & Install:** Tap [VaaniFlow.apk](https://github.com/sashin728/voiceflow-ai-keyboard/releases/latest/download/VaaniFlow.apk) and install it on your Android phone (Android 8.0+).
+2. **Get a Free Gemini API Key:** Visit [Google AI Studio](https://aistudio.google.com/apikey), sign in with your Google account, and click **Create API key**.
+3. **Paste & Test in VaaniFlow:** Open **VaaniFlow → Settings**, paste your API key, tap **Save Key**, and tap **Test API Key** to verify the connection.
+4. **Complete Setup Permissions:** Open the **Setup** tab and tap the 4 buttons to grant Microphone & Notification permissions, enable **VaaniFlow** in Keyboard Settings, and select **VaaniFlow** as your active keyboard.
 
-## Local Build & Tests
+---
+
+## Build Locally
 
 Requirements: JDK 17+, Android SDK Platform 35.
 
@@ -64,4 +51,6 @@ Requirements: JDK 17+, Android SDK Platform 35.
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
+## License
+
+MIT License — see [LICENSE](LICENSE).

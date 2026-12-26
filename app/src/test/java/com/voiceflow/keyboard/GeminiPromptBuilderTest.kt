@@ -14,7 +14,7 @@ class GeminiPromptBuilderTest {
         assertTrue(prompt.contains("Roman (Latin) alphabet"))
         assertTrue(prompt.contains("NEVER use Devanagari"))
         assertTrue(prompt.contains("matlab"))
-        assertTrue(prompt.contains("ONLY the final converted text"))
+        assertTrue(prompt.contains("ONLY the final cleaned text"))
     }
 
     @Test
@@ -57,5 +57,25 @@ class GeminiPromptBuilderTest {
         assertTrue(whisperSys.contains(GeminiPromptBuilder.WHISPER_INSTRUCTION))
         assertTrue(!normalUser.contains(GeminiPromptBuilder.WHISPER_INSTRUCTION))
         assertTrue(whisperUser.contains(GeminiPromptBuilder.WHISPER_INSTRUCTION))
+    }
+
+    @Test
+    fun dictationPromptIncludesWisprStyleSelfCorrectionCleanup() {
+        val prompt = GeminiPromptBuilder.buildSystemInstruction("Hinglish", "Clean")
+        assertTrue(prompt.contains("VaaniFlow"))
+        assertTrue(prompt.contains("kya bolte hain"))
+        assertTrue(prompt.contains("basically"))
+        assertTrue(prompt.contains("self-corrections"))
+        assertTrue(prompt.contains("clean final intended sentence"))
+    }
+
+    @Test
+    fun meetingPromptRequestsStructuredJsonFields() {
+        val sys = GeminiPromptBuilder.buildMeetingSystemInstruction("Hinglish", whisperBoostUsed = true)
+        assertTrue(sys.contains("\"summary\""))
+        assertTrue(sys.contains("\"key_points\""))
+        assertTrue(sys.contains("\"action_items\""))
+        assertTrue(sys.contains("\"transcript\""))
+        assertTrue(sys.contains(GeminiPromptBuilder.WHISPER_INSTRUCTION))
     }
 }

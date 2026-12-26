@@ -3,6 +3,7 @@ package com.voiceflow.keyboard.data.db
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.voiceflow.keyboard.data.model.RecordingStatus
+import com.voiceflow.keyboard.data.model.RecordingType
 
 @Entity(tableName = "recordings")
 data class RecordingEntity(
@@ -16,5 +17,10 @@ data class RecordingEntity(
     val status: String = RecordingStatus.RECORDING,
     val transcriptText: String? = null,
     val errorMessage: String? = null,
-    val whisperBoostUsed: Boolean = false
+    val whisperBoostUsed: Boolean = false,
+    val entryType: String = RecordingType.DICTATION,
+    val meetingTitle: String? = null,
+    val summaryText: String? = null,
+    val keyPointsText: String? = null,
+    val actionItemsText: String? = null
 )

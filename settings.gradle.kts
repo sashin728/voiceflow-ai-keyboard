@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VoiceFlowAIKeyboard"
+rootProject.name = "VaaniFlow"
 include(":app")

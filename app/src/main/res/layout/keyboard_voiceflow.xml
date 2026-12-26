@@ -5,7 +5,7 @@
     android:layout_height="wrap_content"
     android:background="@color/vf_bg_obsidian">
 
-    <!-- ==================== 1. VOICE MODE (DEFAULT) ==================== -->
+    <!-- ==================== 1. VOICE MODE ==================== -->
     <LinearLayout
         android:id="@+id/container_voice"
         android:layout_width="match_parent"
@@ -77,7 +77,7 @@
                         android:paddingTop="4dp"
                         android:paddingEnd="11dp"
                         android:paddingBottom="4dp"
-                        android:text="Auto-Detect  •  Hinglish  •  Clean"
+                        android:text="Auto-Detect • Hinglish • Clean"
                         android:textColor="@color/vf_text_secondary"
                         android:textSize="11sp" />
 
@@ -115,7 +115,7 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Mic Row: Cancel | Pulsing Mic Button | Timer -->
+                <!-- Mic Row: Keyboard Icon / Cancel | Center Mic | Live Timer -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
@@ -123,11 +123,27 @@
                     android:gravity="center"
                     android:orientation="horizontal">
 
+                    <!-- Left slot symmetrically opposite the 00:00 timer -->
                     <FrameLayout
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_weight="1">
 
+                        <!-- Circular QWERTY Keyboard toggle icon (visible when not recording) -->
+                        <ImageButton
+                            android:id="@+id/btn_left_keyboard"
+                            android:layout_width="50dp"
+                            android:layout_height="50dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/bg_kb_circle_btn"
+                            android:contentDescription="Switch to QWERTY keyboard"
+                            android:elevation="2dp"
+                            android:padding="13dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_kb_keyboard"
+                            android:visibility="visible" />
+
+                        <!-- Cancel pill (replaces keyboard button while recording) -->
                         <LinearLayout
                             android:id="@+id/btn_cancel"
                             android:layout_width="wrap_content"
@@ -140,7 +156,7 @@
                             android:orientation="horizontal"
                             android:paddingStart="12dp"
                             android:paddingEnd="14dp"
-                            android:visibility="invisible">
+                            android:visibility="gone">
 
                             <ImageView
                                 android:layout_width="16dp"
@@ -193,6 +209,7 @@
                             android:src="@drawable/ic_kb_mic" />
                     </FrameLayout>
 
+                    <!-- Right slot: Live timer badge -->
                     <FrameLayout
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
@@ -205,10 +222,10 @@
                             android:layout_gravity="center"
                             android:background="@drawable/bg_status_pill"
                             android:fontFamily="monospace"
-                            android:paddingStart="10dp"
-                            android:paddingTop="5dp"
-                            android:paddingEnd="10dp"
-                            android:paddingBottom="5dp"
+                            android:paddingStart="11dp"
+                            android:paddingTop="6dp"
+                            android:paddingEnd="11dp"
+                            android:paddingBottom="6dp"
                             android:text="00:00"
                             android:textColor="@color/vf_text_primary"
                             android:textSize="14sp"
@@ -323,59 +340,43 @@
             </LinearLayout>
         </FrameLayout>
 
-        <!-- Bottom Utility Row (with 1-tap ABC Typing Toggle) -->
+        <!-- Clean, spacious bottom utility row -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="46dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/btn_to_typing"
-                android:layout_width="wrap_content"
-                android:layout_height="match_parent"
-                android:layout_marginEnd="5dp"
-                android:background="@drawable/bg_key_utility"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:text="ABC"
-                android:textColor="@color/vf_accent_cyan"
-                android:textSize="12.5sp"
-                android:textStyle="bold" />
-
             <ImageButton
                 android:id="@+id/btn_switch_keyboard"
-                android:layout_width="40dp"
+                android:layout_width="44dp"
                 android:layout_height="match_parent"
                 android:layout_marginEnd="5dp"
                 android:background="@drawable/bg_key_utility"
                 android:contentDescription="Switch keyboard"
-                android:padding="10dp"
+                android:padding="11dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_kb_globe" />
 
             <ImageButton
                 android:id="@+id/btn_history"
-                android:layout_width="40dp"
+                android:layout_width="44dp"
                 android:layout_height="match_parent"
                 android:layout_marginEnd="5dp"
                 android:background="@drawable/bg_key_utility"
                 android:contentDescription="Open history"
-                android:padding="10dp"
+                android:padding="11dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_kb_history" />
 
             <ImageButton
                 android:id="@+id/btn_retry_last"
-                android:layout_width="40dp"
+                android:layout_width="44dp"
                 android:layout_height="match_parent"
                 android:layout_marginEnd="5dp"
                 android:background="@drawable/bg_key_utility"
                 android:contentDescription="Retry last recording"
-                android:padding="10dp"
+                android:padding="11dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_kb_retry" />
 
@@ -391,27 +392,27 @@
                 android:gravity="center"
                 android:text="@string/kb_space"
                 android:textColor="@color/vf_text_secondary"
-                android:textSize="12.5sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
 
             <ImageButton
                 android:id="@+id/btn_backspace"
-                android:layout_width="46dp"
+                android:layout_width="50dp"
                 android:layout_height="match_parent"
                 android:layout_marginEnd="5dp"
                 android:background="@drawable/bg_key_utility"
                 android:contentDescription="Backspace"
-                android:padding="11dp"
+                android:padding="12dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_kb_backspace" />
 
             <ImageButton
                 android:id="@+id/btn_enter"
-                android:layout_width="50dp"
+                android:layout_width="54dp"
                 android:layout_height="match_parent"
                 android:background="@drawable/bg_key_enter"
                 android:contentDescription="Enter"
-                android:padding="11dp"
+                android:padding="12dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_kb_enter" />
         </LinearLayout>
@@ -430,7 +431,6 @@
         android:paddingBottom="8dp"
         android:visibility="gone">
 
-        <!-- Compact Typing Top Strip -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="36dp"
@@ -483,7 +483,7 @@
                 android:maxLines="1"
                 android:paddingStart="10dp"
                 android:paddingEnd="10dp"
-                android:text="Hinglish • Raw (No Auto-Correct)"
+                android:text="Hinglish • No Auto-Correct"
                 android:textColor="@color/vf_text_secondary"
                 android:textSize="11sp" />
 
@@ -509,7 +509,6 @@
                 android:src="@drawable/ic_kb_globe" />
         </LinearLayout>
 
-        <!-- Dynamic QWERTY / Symbols Key Rows Container -->
         <LinearLayout
             android:id="@+id/qwerty_rows_container"
             android:layout_width="match_parent"

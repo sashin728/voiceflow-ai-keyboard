@@ -1,19 +1,25 @@
 <resources>
-    <string name="app_name">VoiceFlow AI</string>
-    <string name="ime_name">VoiceFlow AI Keyboard</string>
-    <string name="ime_subtype_label">VoiceFlow AI (Auto-Detect)</string>
+    <string name="app_name">VaaniFlow</string>
+    <string name="ime_name">VaaniFlow</string>
+    <string name="ime_subtype_label">VaaniFlow (Auto-Detect)</string>
 
-    <string name="notif_channel_recording_name">Voice Recording</string>
-    <string name="notif_channel_recording_desc">Shows live recording timer and stop button for hands-free voice capture.</string>
-    <string name="notif_channel_transcript_name">Transcript Ready</string>
-    <string name="notif_channel_transcript_desc">Alerts when a transcript is ready and copied to clipboard.</string>
+    <string name="notif_channel_recording_name">VaaniFlow Recording</string>
+    <string name="notif_channel_recording_desc">Shows live recording timer and Pause/Stop controls for voice dictation and meetings.</string>
+    <string name="notif_channel_transcript_name">Transcript &amp; Summary Ready</string>
+    <string name="notif_channel_transcript_desc">Alerts when a transcript or meeting summary is ready.</string>
+    <string name="notif_action_pause">Pause</string>
+    <string name="notif_action_resume">Resume</string>
     <string name="notif_action_stop">Stop</string>
     <string name="notif_action_cancel">Cancel</string>
-    <string name="notif_recording_title">VoiceFlow Recording</string>
+    <string name="notif_recording_title">VaaniFlow Recording</string>
+    <string name="notif_meeting_title">VaaniFlow Meeting</string>
+    <string name="notif_paused_suffix">Paused</string>
     <string name="notif_transcript_ready_title">Transcript ready &amp; copied to clipboard</string>
+    <string name="notif_meeting_ready_title">Meeting summary ready</string>
 
     <string name="kb_status_ready">Ready • Auto-Detect</string>
     <string name="kb_status_recording">Recording…</string>
+    <string name="kb_status_paused">Paused</string>
     <string name="kb_status_converting">Converting…</string>
     <string name="kb_status_failed">Failed — Tap to Retry</string>
     <string name="kb_status_done">Inserted &amp; saved</string>
@@ -21,7 +27,7 @@
     <string name="kb_status_no_key">Add Gemini API key in Settings</string>
     <string name="kb_status_no_mic">Grant microphone permission</string>
     <string name="kb_cancel">Cancel</string>
-    <string name="kb_space">Space</string>
+    <string name="kb_space">VaaniFlow</string>
     <string name="kb_more">More</string>
     <string name="kb_retry_last">Retry</string>
 </resources>

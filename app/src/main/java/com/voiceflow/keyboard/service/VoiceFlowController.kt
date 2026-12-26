@@ -1,5 +1,6 @@
 package com.voiceflow.keyboard.service
 
+import com.voiceflow.keyboard.data.model.RecordingType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,24 +14,29 @@ sealed interface VoiceUiState {
         val elapsedMs: Long,
         val targetLanguage: String,
         val tone: String,
-        val amplitude: Float = 0f
+        val amplitude: Float = 0f,
+        val entryType: String = RecordingType.DICTATION,
+        val isPaused: Boolean = false
     ) : VoiceUiState
 
     data class Converting(
         val recordingId: Long,
         val targetLanguage: String,
-        val tone: String
+        val tone: String,
+        val entryType: String = RecordingType.DICTATION
     ) : VoiceUiState
 
     data class Success(
         val recordingId: Long,
         val message: String,
-        val insertedIntoField: Boolean
+        val insertedIntoField: Boolean,
+        val entryType: String = RecordingType.DICTATION
     ) : VoiceUiState
 
     data class Failed(
         val recordingId: Long?,
-        val message: String
+        val message: String,
+        val entryType: String = RecordingType.DICTATION
     ) : VoiceUiState
 
     data object Cancelled : VoiceUiState

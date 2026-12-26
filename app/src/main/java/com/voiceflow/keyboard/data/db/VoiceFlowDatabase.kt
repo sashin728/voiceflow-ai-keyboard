@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [RecordingEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class VoiceFlowDatabase : RoomDatabase() {
@@ -27,6 +27,18 @@ abstract class VoiceFlowDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE recordings ADD COLUMN entryType TEXT NOT NULL DEFAULT 'DICTATION'"
+                )
+                db.execSQL("ALTER TABLE recordings ADD COLUMN meetingTitle TEXT")
+                db.execSQL("ALTER TABLE recordings ADD COLUMN summaryText TEXT")
+                db.execSQL("ALTER TABLE recordings ADD COLUMN keyPointsText TEXT")
+                db.execSQL("ALTER TABLE recordings ADD COLUMN actionItemsText TEXT")
+            }
+        }
+
         fun getInstance(context: Context): VoiceFlowDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -34,7 +46,7 @@ abstract class VoiceFlowDatabase : RoomDatabase() {
                     VoiceFlowDatabase::class.java,
                     "voiceflow_recordings.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

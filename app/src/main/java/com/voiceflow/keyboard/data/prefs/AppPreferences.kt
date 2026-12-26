@@ -3,6 +3,7 @@ package com.voiceflow.keyboard.data.prefs
 import android.content.Context
 import com.voiceflow.keyboard.data.model.OutputModes
 import com.voiceflow.keyboard.data.model.OutputTone
+import com.voiceflow.keyboard.ime.KeyboardMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,7 +20,8 @@ data class AppSettingsSnapshot(
     val autoRetryEnabled: Boolean = true,
     val autoCopyToClipboard: Boolean = true,
     val defaultWhisperBoost: Boolean = false,
-    val activeWhisperBoost: Boolean = false
+    val activeWhisperBoost: Boolean = false,
+    val defaultKeyboardView: KeyboardMode = KeyboardMode.VOICE
 )
 
 class AppPreferences(context: Context) {
@@ -163,6 +165,16 @@ class AppPreferences(context: Context) {
         refreshSnapshot()
     }
 
+    fun getDefaultKeyboardView(): KeyboardMode {
+        val stored = prefs.getString(KEY_DEFAULT_KEYBOARD_VIEW, KeyboardMode.VOICE.name)
+        return if (stored == KeyboardMode.TYPING.name) KeyboardMode.TYPING else KeyboardMode.VOICE
+    }
+
+    fun setDefaultKeyboardView(mode: KeyboardMode) {
+        prefs.edit().putString(KEY_DEFAULT_KEYBOARD_VIEW, mode.name).apply()
+        refreshSnapshot()
+    }
+
     fun refreshSnapshot() {
         _settingsFlow.value = readSnapshot()
     }
@@ -181,7 +193,8 @@ class AppPreferences(context: Context) {
             autoRetryEnabled = isAutoRetryEnabled(),
             autoCopyToClipboard = isAutoCopyToClipboardEnabled(),
             defaultWhisperBoost = isDefaultWhisperBoostEnabled(),
-            activeWhisperBoost = isActiveWhisperBoostEnabled()
+            activeWhisperBoost = isActiveWhisperBoostEnabled(),
+            defaultKeyboardView = getDefaultKeyboardView()
         )
     }
 
@@ -197,6 +210,7 @@ class AppPreferences(context: Context) {
         private const val KEY_AUTO_COPY = "auto_copy_to_clipboard"
         private const val KEY_DEFAULT_WHISPER_BOOST = "default_whisper_boost"
         private const val KEY_ACTIVE_WHISPER_BOOST = "active_whisper_boost"
+        private const val KEY_DEFAULT_KEYBOARD_VIEW = "default_keyboard_view"
         private const val MAX_CUSTOM_LANGUAGES = 8
 
         @Volatile

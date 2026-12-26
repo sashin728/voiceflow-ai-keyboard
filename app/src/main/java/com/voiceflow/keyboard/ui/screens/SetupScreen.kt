@@ -113,13 +113,13 @@ fun SetupScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "VoiceFlow AI Keyboard",
+                            text = "VaaniFlow",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Hands-free 60+ min voice dictation in Hinglish, English, Marathi, Hindi & any language.",
+                            text = "Hands-free 60+ min voice dictation & meeting notes in Hinglish, English, Marathi, Hindi & any language.",
                             style = MaterialTheme.typography.bodySmall,
                             color = VfTextSecondary
                         )
@@ -226,7 +226,7 @@ fun SetupScreen(
         SetupStepCard(
             stepNumber = "3",
             title = "Enable Keyboard in System Settings",
-            subtitle = "Turn on \"VoiceFlow AI Keyboard\" under On-screen keyboards.",
+            subtitle = "Turn on \"VaaniFlow\" under On-screen keyboards.",
             icon = Icons.Rounded.Settings,
             isDone = status.imeEnabled,
             buttonLabel = if (status.imeEnabled) "Enabled" else "Open Settings",
@@ -235,8 +235,8 @@ fun SetupScreen(
 
         SetupStepCard(
             stepNumber = "4",
-            title = "Select VoiceFlow Keyboard",
-            subtitle = "Switch your active input method to VoiceFlow AI Keyboard.",
+            title = "Select VaaniFlow Keyboard",
+            subtitle = "Switch your active input method to VaaniFlow.",
             icon = Icons.Rounded.SwapHoriz,
             isDone = status.imeSelected,
             buttonLabel = if (status.imeSelected) "Selected" else "Select Now",
@@ -260,7 +260,7 @@ fun SetupScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Try VoiceFlow Keyboard",
+                        text = "Try VaaniFlow",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )

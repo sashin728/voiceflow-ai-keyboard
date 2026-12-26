@@ -100,6 +100,58 @@ class GeminiApiClient(
         }
     }
 
+    suspend fun summarizeMeetingAudio(
+        apiKey: String,
+        model: String,
+        audioFile: File,
+        targetLanguage: String,
+        whisperBoostUsed: Boolean = false
+    ): MeetingNotesResult = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            throw GeminiApiException("Gemini API key is missing. Add it in Settings.")
+        }
+        val cleanModel = model.trim()
+        if (cleanModel.isEmpty()) {
+            throw GeminiApiException("Gemini model ID is missing.")
+        }
+        if (!audioFile.exists() || audioFile.length() == 0L) {
+            throw GeminiApiException("Saved meeting audio file is missing or empty.")
+        }
+
+        val systemInstruction = GeminiPromptBuilder.buildMeetingSystemInstruction(
+            targetLanguage = targetLanguage,
+            whisperBoostUsed = whisperBoostUsed
+        )
+        val userPrompt = GeminiPromptBuilder.buildMeetingUserPrompt(
+            targetLanguage = targetLanguage,
+            whisperBoostUsed = whisperBoostUsed
+        )
+
+        val rawResponse = if (audioFile.length() <= inlineThresholdBytes) {
+            generateWithInlineAudio(
+                apiKey = cleanKey,
+                model = cleanModel,
+                audioFile = audioFile,
+                systemInstruction = systemInstruction,
+                userPrompt = userPrompt
+            )
+        } else {
+            val uploaded = uploadFileResumable(cleanKey, audioFile)
+            waitUntilFileActive(cleanKey, uploaded.name)
+            val text = generateWithFileUri(
+                apiKey = cleanKey,
+                model = cleanModel,
+                fileUri = uploaded.uri,
+                systemInstruction = systemInstruction,
+                userPrompt = userPrompt
+            )
+            deleteRemoteFileQuietly(cleanKey, uploaded.name)
+            text
+        }
+        MeetingNotesParser.parse(rawResponse)
+    }
+
     suspend fun testApiKey(apiKey: String, model: String): GeminiKeyTestResult =
         withContext(Dispatchers.IO) {
             val cleanKey = apiKey.trim()

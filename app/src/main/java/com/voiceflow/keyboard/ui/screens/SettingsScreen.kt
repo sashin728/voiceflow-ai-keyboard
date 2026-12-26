@@ -60,6 +60,7 @@ import com.voiceflow.keyboard.data.model.OutputModes
 import com.voiceflow.keyboard.data.model.OutputTone
 import com.voiceflow.keyboard.data.prefs.AppPreferences
 import com.voiceflow.keyboard.data.prefs.AppSettingsSnapshot
+import com.voiceflow.keyboard.ime.KeyboardMode
 import com.voiceflow.keyboard.ui.theme.VfAccentCyan
 import com.voiceflow.keyboard.ui.theme.VfBorder
 import com.voiceflow.keyboard.ui.theme.VfPrimary
@@ -489,6 +490,54 @@ fun SettingsScreen(
                             )
                         )
                     }
+                }
+            }
+        }
+
+        // 3b. Default Keyboard View (Voice vs QWERTY)
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = VfSurface,
+            border = BorderStroke(1.dp, VfBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Default Keyboard View",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Choose which view VaaniFlow opens in when you tap any text field.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VfTextSecondary
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FilterChip(
+                        selected = settings.defaultKeyboardView == KeyboardMode.VOICE,
+                        onClick = { prefs.setDefaultKeyboardView(KeyboardMode.VOICE) },
+                        label = { Text("Voice (Mic)") },
+                        modifier = Modifier.weight(1f),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = VfPrimary,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                    FilterChip(
+                        selected = settings.defaultKeyboardView == KeyboardMode.TYPING,
+                        onClick = { prefs.setDefaultKeyboardView(KeyboardMode.TYPING) },
+                        label = { Text("QWERTY Keyboard") },
+                        modifier = Modifier.weight(1f),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = VfPrimary,
+                            selectedLabelColor = Color.White
+                        )
+                    )
                 }
             }
         }

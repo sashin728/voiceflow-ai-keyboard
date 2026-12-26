@@ -27,6 +27,7 @@ class WhisperBoostRecorder(
     private val onAmplitude: (Float) -> Unit
 ) {
     private val isRecording = AtomicBoolean(false)
+    private val isPaused = AtomicBoolean(false)
     private val stopRequested = AtomicBoolean(false)
     private val startError = AtomicReference<Throwable?>(null)
     private val gainProcessor = SoftSpeechGainProcessor()
@@ -37,10 +38,20 @@ class WhisperBoostRecorder(
     @Volatile
     private var recordedDurationUs: Long = 0L
 
+    fun pause() {
+        isPaused.set(true)
+        onAmplitude(0f)
+    }
+
+    fun resume() {
+        isPaused.set(false)
+    }
+
     @SuppressLint("MissingPermission")
     fun start() {
         check(!isRecording.get()) { "WhisperBoostRecorder already running" }
         stopRequested.set(false)
+        isPaused.set(false)
         startError.set(null)
         gainProcessor.reset()
 
@@ -48,7 +59,7 @@ class WhisperBoostRecorder(
         val thread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             runRecordingLoop(readyLatch)
-        }, "VoiceFlow-WhisperRecorder")
+        }, "VaaniFlow-WhisperRecorder")
         workerThread = thread
         thread.start()
 
@@ -57,6 +68,7 @@ class WhisperBoostRecorder(
     }
 
     fun stop(): Boolean {
+        isPaused.set(false)
         stopRequested.set(true)
         val thread = workerThread
         workerThread = null
@@ -71,6 +83,7 @@ class WhisperBoostRecorder(
     }
 
     fun abort() {
+        isPaused.set(false)
         stopRequested.set(true)
         val thread = workerThread
         workerThread = null
@@ -156,6 +169,10 @@ class WhisperBoostRecorder(
 
             while (!stopRequested.get()) {
                 val readCount = audioRecord.read(pcmShorts, 0, pcmShorts.size)
+                if (isPaused.get()) {
+                    onAmplitude(0f)
+                    continue
+                }
                 if (readCount > 0) {
                     val peak = gainProcessor.processInPlace(pcmShorts, readCount)
                     onAmplitude(peak)

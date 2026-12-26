@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -38,23 +39,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.voiceflow.keyboard.data.db.VoiceFlowDatabase
+import com.voiceflow.keyboard.data.model.RecordingType
 import com.voiceflow.keyboard.data.prefs.AppPreferences
 import com.voiceflow.keyboard.service.TranscriptionCoordinator
+import com.voiceflow.keyboard.service.VoiceFlowController
+import com.voiceflow.keyboard.service.VoiceRecordingService
 import com.voiceflow.keyboard.ui.audio.AudioPlayerManager
 import com.voiceflow.keyboard.ui.screens.HistoryScreen
+import com.voiceflow.keyboard.ui.screens.MeetingScreen
 import com.voiceflow.keyboard.ui.screens.SettingsScreen
 import com.voiceflow.keyboard.ui.screens.SetupScreen
 import com.voiceflow.keyboard.ui.screens.SetupStatus
 import com.voiceflow.keyboard.ui.theme.VfAccentCyan
 import com.voiceflow.keyboard.ui.theme.VfBgObsidian
-import com.voiceflow.keyboard.ui.theme.VfPrimary
 import com.voiceflow.keyboard.ui.theme.VfPrimaryDim
 import com.voiceflow.keyboard.ui.theme.VfSurface
 import com.voiceflow.keyboard.ui.theme.VfTextPrimary
@@ -78,7 +81,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             VoiceFlowTheme {
-                VoiceFlowCompanionApp(
+                VaaniFlowCompanionApp(
                     selectedTab = requestedTab,
                     onTabSelected = { requestedTab = it }
                 )
@@ -96,15 +99,16 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_OPEN_TAB = "extra_open_tab"
         const val TAB_SETUP = "setup"
+        const val TAB_MEETING = "meeting"
         const val TAB_HISTORY = "history"
         const val TAB_SETTINGS = "settings"
-        val ALL_TABS = setOf(TAB_SETUP, TAB_HISTORY, TAB_SETTINGS)
+        val ALL_TABS = setOf(TAB_SETUP, TAB_MEETING, TAB_HISTORY, TAB_SETTINGS)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VoiceFlowCompanionApp(
+private fun VaaniFlowCompanionApp(
     selectedTab: String,
     onTabSelected: (String) -> Unit
 ) {
@@ -119,7 +123,9 @@ private fun VoiceFlowCompanionApp(
     val playerManager = remember { AudioPlayerManager() }
 
     val settings by prefs.settingsFlow.collectAsState()
-    val recordings by dao.observeAll().collectAsState(initial = emptyList())
+    val dictations by dao.observeByType(RecordingType.DICTATION).collectAsState(initial = emptyList())
+    val meetings by dao.observeByType(RecordingType.MEETING).collectAsState(initial = emptyList())
+    val voiceState by VoiceFlowController.uiState.collectAsState()
     val playbackState by playerManager.state.collectAsState()
 
     var setupStatus by remember {
@@ -156,7 +162,7 @@ private fun VoiceFlowCompanionApp(
         refreshSetupStatus()
         scope.launch {
             snackbarHostState.showSnackbar(
-                if (granted) "Microphone permission granted." else "Microphone permission is required for dictation."
+                if (granted) "Microphone permission granted." else "Microphone permission is required for recording."
             )
         }
     }
@@ -167,7 +173,7 @@ private fun VoiceFlowCompanionApp(
         refreshSetupStatus()
         scope.launch {
             snackbarHostState.showSnackbar(
-                if (granted) "Notifications enabled." else "Notifications help show the live recording timer."
+                if (granted) "Notifications enabled." else "Notifications show the live timer and controls."
             )
         }
     }
@@ -184,9 +190,10 @@ private fun VoiceFlowCompanionApp(
                 title = {
                     Text(
                         text = when (selectedTab) {
+                            MainActivity.TAB_MEETING -> "Meeting Notes"
                             MainActivity.TAB_HISTORY -> "History & Backup"
                             MainActivity.TAB_SETTINGS -> "Settings"
-                            else -> "VoiceFlow Setup"
+                            else -> "VaaniFlow"
                         },
                         fontWeight = FontWeight.SemiBold,
                         color = VfTextPrimary
@@ -204,6 +211,13 @@ private fun VoiceFlowCompanionApp(
                     onClick = { onTabSelected(MainActivity.TAB_SETUP) },
                     icon = { Icon(Icons.Rounded.CheckCircleOutline, contentDescription = "Setup") },
                     label = { Text("Setup") },
+                    colors = navItemColors()
+                )
+                NavigationBarItem(
+                    selected = selectedTab == MainActivity.TAB_MEETING,
+                    onClick = { onTabSelected(MainActivity.TAB_MEETING) },
+                    icon = { Icon(Icons.Rounded.Groups, contentDescription = "Meeting") },
+                    label = { Text("Meeting") },
                     colors = navItemColors()
                 )
                 NavigationBarItem(
@@ -225,9 +239,80 @@ private fun VoiceFlowCompanionApp(
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
             when (selectedTab) {
+                MainActivity.TAB_MEETING -> {
+                    MeetingScreen(
+                        meetings = meetings,
+                        voiceState = voiceState,
+                        defaultWhisperBoost = settings.defaultWhisperBoost,
+                        playbackState = playbackState,
+                        onStartMeeting = { title, language, whisperBoost ->
+                            if (!PermissionHelper.hasRecordAudioPermission(context)) {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                return@MeetingScreen
+                            }
+                            if (prefs.getApiKey().isBlank()) {
+                                showMessage("Add your Gemini API key in Settings first.")
+                                onTabSelected(MainActivity.TAB_SETTINGS)
+                                return@MeetingScreen
+                            }
+                            VoiceRecordingService.start(
+                                context = context,
+                                language = language,
+                                tone = "Clean",
+                                whisperBoost = whisperBoost,
+                                entryType = RecordingType.MEETING,
+                                meetingTitle = title
+                            )
+                        },
+                        onPauseMeeting = { VoiceRecordingService.pause(context) },
+                        onResumeMeeting = { VoiceRecordingService.resume(context) },
+                        onStopMeeting = {
+                            VoiceRecordingService.stop(context)
+                            showMessage("Saving & summarizing meeting…")
+                        },
+                        onCancelMeeting = {
+                            VoiceRecordingService.cancel(context)
+                            showMessage("Meeting discarded")
+                        },
+                        onTogglePlay = { item ->
+                            playerManager.togglePlayPause(item.id, item.audioFilePath)
+                        },
+                        onSeek = { id, pos -> playerManager.seekTo(id, pos) },
+                        onRetry = { item ->
+                            coordinator.startTranscriptionAsync(
+                                recordingId = item.id,
+                                deliverToIme = false,
+                                updateKeyboardUi = false,
+                                notifyWhenCopiedOutsideIme = true
+                            )
+                            showMessage("Retrying meeting summary…")
+                        },
+                        onRegenerate = { item, newLang ->
+                            showMessage("Re-generating notes in $newLang…")
+                            coordinator.reconvertAsync(item.id, newLang, "Clean") { result ->
+                                showMessage(
+                                    if (result.isSuccess) "Meeting notes updated ($newLang)"
+                                    else "Failed: ${result.exceptionOrNull()?.message ?: "Error"}"
+                                )
+                            }
+                        },
+                        onDelete = { item ->
+                            playerManager.stopIfPlaying(item.id)
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    dao.deleteById(item.id)
+                                    runCatching { File(item.audioFilePath).delete() }
+                                }
+                                showMessage("Meeting deleted")
+                            }
+                        },
+                        onShowMessage = ::showMessage
+                    )
+                }
+
                 MainActivity.TAB_HISTORY -> {
                     HistoryScreen(
-                        recordings = recordings,
+                        recordings = dictations,
                         playbackState = playbackState,
                         onTogglePlay = { item ->
                             playerManager.togglePlayPause(item.id, item.audioFilePath)

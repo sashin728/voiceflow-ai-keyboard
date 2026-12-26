@@ -203,4 +203,33 @@ class GeminiApiClientTest {
         val recordedBody = server.takeRequest().body.readUtf8()
         assertTrue(recordedBody.contains("speaking very softly or whispering"))
     }
+
+    @Test
+    fun summarizeMeetingAudioReturnsStructuredNotes() = runTest {
+        val audioFile = tempFolder.newFile("meeting.m4a").apply { writeBytes("meeting-audio".toByteArray()) }
+        val responseJson = """{"candidates":[{"content":{"parts":[{"text":"{\"title\":\"Weekly Sync\",\"summary\":\"Aligned on launch.\",\"key_points\":[\"APK ready\"],\"action_items\":[\"Publish release\"],\"transcript\":\"Launch is ready.\"}"}]}}]}"""
+        server.enqueue(MockResponse().setResponseCode(200).setBody(responseJson))
+
+        val client = GeminiApiClient(
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            inlineThresholdBytes = 1024L
+        )
+        val notes = client.summarizeMeetingAudio(
+            apiKey = "key",
+            model = "gemini-3.5-flash-lite",
+            audioFile = audioFile,
+            targetLanguage = "Hinglish",
+            whisperBoostUsed = false
+        )
+        assertEquals("Weekly Sync", notes.title)
+        assertEquals("Aligned on launch.", notes.summary)
+        assertEquals(listOf("APK ready"), notes.keyPoints)
+        assertEquals(listOf("Publish release"), notes.actionItems)
+        assertEquals("Launch is ready.", notes.transcript)
+
+        val requestJson = JSONObject(server.takeRequest().body.readUtf8())
+        assertFalse(requestJson.has("temperature"))
+        assertFalse(requestJson.has("top_p"))
+        assertFalse(requestJson.has("top_k"))
+    }
 }

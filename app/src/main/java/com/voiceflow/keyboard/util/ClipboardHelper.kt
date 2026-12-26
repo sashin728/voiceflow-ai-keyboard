@@ -5,7 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 
 object ClipboardHelper {
-    fun copyText(context: Context, text: String, label: String = "VoiceFlow Transcript"): Boolean {
+    fun copyText(context: Context, text: String, label: String = "VaaniFlow Text"): Boolean {
         return try {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 ?: return false
