@@ -49,7 +49,8 @@ class GeminiApiClient(
         model: String,
         audioFile: File,
         targetLanguage: String,
-        tone: String
+        tone: String,
+        whisperBoostUsed: Boolean = false
     ): GeminiTranscriptionResult = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
@@ -63,8 +64,16 @@ class GeminiApiClient(
             throw GeminiApiException("Saved audio file is missing or empty.")
         }
 
-        val systemInstruction = GeminiPromptBuilder.buildSystemInstruction(targetLanguage, tone)
-        val userPrompt = GeminiPromptBuilder.buildUserPrompt(targetLanguage, tone)
+        val systemInstruction = GeminiPromptBuilder.buildSystemInstruction(
+            targetLanguage = targetLanguage,
+            toneKey = tone,
+            whisperBoostUsed = whisperBoostUsed
+        )
+        val userPrompt = GeminiPromptBuilder.buildUserPrompt(
+            targetLanguage = targetLanguage,
+            toneKey = tone,
+            whisperBoostUsed = whisperBoostUsed
+        )
 
         if (audioFile.length() <= inlineThresholdBytes) {
             val text = generateWithInlineAudio(

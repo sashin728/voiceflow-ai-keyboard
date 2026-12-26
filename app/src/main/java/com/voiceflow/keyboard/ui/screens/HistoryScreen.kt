@@ -418,6 +418,20 @@ private fun RecordingHistoryCard(
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
+                        if (item.whisperBoostUsed) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFF102C44),
+                                border = BorderStroke(1.dp, VfAccentCyan.copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = "Whisper",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VfAccentCyan,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.width(8.dp))

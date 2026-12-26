@@ -8,7 +8,15 @@ A production-ready Android custom voice keyboard (`InputMethodService`) and Jetp
   - Horizontal scrollable output mode bar: **`Hinglish` (default)**, `English`, `Casual Eng`, `Marathi`, `Hindi`, and **`🌐 More`** (16+ additional Indian & world languages, custom typed languages, and tones: `Clean`, `Casual`, `Formal`, `Bullet Points`).
   - Input speech is always **Auto-Detect** (supports Hindi, Marathi, English, and seamless code-switching).
   - Large hands-free **Tap-to-Record / Tap-to-Stop** button with live amplitude halo pulse, elapsed timer (`00:00` / `H:MM:SS`), **Cancel**, and **1-Tap Retry**.
-  - Bottom utility row: Switch Keyboard (`🌐`), History (`📋`), Retry Last (`↺`), `Space`, `⌫ Backspace` (tap + hold repeat), and `↵ Enter`.
+  - Bottom utility row: **`ABC`** (1-tap switch to built-in QWERTY typing mode), Switch Keyboard (`🌐`), History (`📋`), Retry Last (`↺`), `Space`, `⌫ Backspace` (tap + hold repeat), and `↵ Enter`.
+- **Built-in Dark QWERTY Keyboard (Strictly NO Auto-Correct)**
+  - 1-tap toggle between **Voice mode** (default on launch) and **Typing mode** (`ABC` / `🎙️ Voice`).
+  - Zero auto-correct, zero space word replacement, zero spell-check substitution, zero forced auto-capitalization — every key commits verbatim via `commitText`.
+  - Dedicated `1–0` number row, Gboard-style `#0F172A` / `#1E293B` dark keycaps, key-preview popup bubble, haptic feedback, single-tap Shift / double-tap Caps Lock, hold-repeat Backspace, symbols pages (`?123` & `=\<` with `₹`, `$`, punctuation, emojis), and dynamic Enter/Search/Send/Done action key.
+- **Whisper Mode Boost (Dheemi Aawaz)**
+  - Toggle pill directly on the Voice Keyboard (plus default toggle in **Settings**).
+  - Captures 16 kHz mono 16-bit PCM via `AudioRecord` with hardware `AutomaticGainControl` & `NoiseSuppressor` (when available), applies real-time software dynamic gain boost + noise-floor gating + soft limiter, and encodes to lightweight M4A/AAC inside the same save-first Foreground Service.
+  - Automatically appends a subtle soft-speech cue to the Gemini prompt when Whisper Boost was used.
 - **Long-Recording Reliability & Zero Data Loss**
   - Dedicated microphone **Foreground Service** (`foregroundServiceType="microphone"`) with live elapsed timer notification, `Stop`/`Cancel` actions, and partial WakeLock.
   - Compresses to **M4A / AAC (16 kHz, 32 kbps, mono)** — ~5 MB for 20 minutes of audio.

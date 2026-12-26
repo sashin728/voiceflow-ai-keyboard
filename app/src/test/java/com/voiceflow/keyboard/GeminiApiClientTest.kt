@@ -177,4 +177,30 @@ class GeminiApiClientTest {
         )
         client.transcribeAudio("bad-key", "gemini-3.5-flash-lite", audioFile, "Hinglish", "Clean")
     }
+
+    @Test
+    fun whisperBoostFlagIncludesSoftSpeechPromptInRequest() = runTest {
+        val audioFile = tempFolder.newFile("whisper.m4a").apply { writeBytes("soft-audio".toByteArray()) }
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"candidates":[{"content":{"parts":[{"text":"dheere bolo"}]}}]}""")
+        )
+
+        val client = GeminiApiClient(
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            inlineThresholdBytes = 1024L
+        )
+        val result = client.transcribeAudio(
+            apiKey = "key",
+            model = "gemini-3.5-flash-lite",
+            audioFile = audioFile,
+            targetLanguage = "Hinglish",
+            tone = "Clean",
+            whisperBoostUsed = true
+        )
+        assertEquals("dheere bolo", result.text)
+        val recordedBody = server.takeRequest().body.readUtf8()
+        assertTrue(recordedBody.contains("speaking very softly or whispering"))
+    }
 }

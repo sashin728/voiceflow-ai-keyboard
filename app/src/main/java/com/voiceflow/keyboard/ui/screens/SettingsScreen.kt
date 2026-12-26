@@ -521,6 +521,12 @@ fun SettingsScreen(
                     checked = settings.autoCopyToClipboard,
                     onCheckedChange = { prefs.setAutoCopyToClipboardEnabled(it) }
                 )
+                ToggleRow(
+                    title = "Whisper Mode Boost (Dheemi Aawaz)",
+                    subtitle = "Uses AudioRecord with AGC, NoiseSuppressor, and soft gain boost to amplify very quiet speech cleanly.",
+                    checked = settings.defaultWhisperBoost,
+                    onCheckedChange = { prefs.setDefaultWhisperBoostEnabled(it) }
+                )
             }
         }
 

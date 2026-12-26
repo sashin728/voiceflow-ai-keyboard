@@ -34,8 +34,8 @@ import java.util.UUID
 
 /**
  * Dedicated microphone ForegroundService designed for reliable 15–60+ minute recordings.
- * Saves compressed M4A/AAC (16 kHz, 32 kbps, mono) directly to internal app storage and inserts
- * a Room DB row BEFORE starting transcription so audio is never lost.
+ * Supports both standard MediaRecorder M4A/AAC capture and Whisper Boost mode (AudioRecord +
+ * hardware AGC/NoiseSuppressor + real-time software gain limiter encoded to M4A/AAC).
  */
 class VoiceRecordingService : Service() {
 
@@ -44,15 +44,17 @@ class VoiceRecordingService : Service() {
     private val coordinator by lazy { TranscriptionCoordinator.getInstance(this) }
 
     private var mediaRecorder: MediaRecorder? = null
+    private var whisperRecorder: WhisperBoostRecorder? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var tickerJob: Job? = null
 
     @Volatile
     private var isRecording = false
+    @Volatile
+    private var whisperAmplitude = 0f
     private var activeRecordingId: Long = -1L
     private var activeAudioFile: File? = null
-    private var activeTargetLanguage: String = "Hinglish"
-    private var activeTone: String = "Clean"
+    private var activeWhisperBoost = false
     private var startedRealtimeMs: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -62,7 +64,8 @@ class VoiceRecordingService : Service() {
             ACTION_START -> {
                 val language = intent.getStringExtra(EXTRA_LANGUAGE) ?: "Hinglish"
                 val tone = intent.getStringExtra(EXTRA_TONE) ?: "Clean"
-                startRecordingSession(language, tone)
+                val whisperBoost = intent.getBooleanExtra(EXTRA_WHISPER_BOOST, false)
+                startRecordingSession(language, tone, whisperBoost)
             }
             ACTION_STOP -> stopRecordingAndTranscribe()
             ACTION_CANCEL -> cancelRecordingAndDiscard()
@@ -73,14 +76,13 @@ class VoiceRecordingService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startRecordingSession(language: String, tone: String) {
+    private fun startRecordingSession(language: String, tone: String, whisperBoost: Boolean) {
         if (isRecording) return
 
-        // Promote to foreground immediately so Android 8+ never throws ForegroundServiceDidNotStartInTimeException.
         val initialNotification = NotificationHelper.buildRecordingNotification(
             context = this,
             elapsedMs = 0L,
-            targetLanguage = language,
+            targetLanguage = if (whisperBoost) "$language • Whisper" else language,
             tone = tone
         )
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -103,8 +105,8 @@ class VoiceRecordingService : Service() {
             return
         }
 
-        activeTargetLanguage = language
-        activeTone = tone
+        activeWhisperBoost = whisperBoost
+        whisperAmplitude = 0f
 
         serviceScope.launch {
             var tempFile: File? = null
@@ -124,23 +126,32 @@ class VoiceRecordingService : Service() {
                         durationMs = 0L,
                         targetLanguage = language,
                         tone = tone,
-                        status = RecordingStatus.RECORDING
+                        status = RecordingStatus.RECORDING,
+                        whisperBoostUsed = whisperBoost
                     )
                 )
 
-                val recorder = createMediaRecorder().apply {
-                    setAudioSource(MediaRecorder.AudioSource.MIC)
-                    setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                    setAudioSamplingRate(SAMPLE_RATE_HZ)
-                    setAudioEncodingBitRate(BIT_RATE_BPS)
-                    setAudioChannels(AUDIO_CHANNELS)
-                    setOutputFile(file.absolutePath)
-                    prepare()
-                    start()
+                if (whisperBoost) {
+                    val recorder = WhisperBoostRecorder(file) { amp ->
+                        whisperAmplitude = amp
+                    }
+                    recorder.start()
+                    whisperRecorder = recorder
+                } else {
+                    val recorder = createMediaRecorder().apply {
+                        setAudioSource(MediaRecorder.AudioSource.MIC)
+                        setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                        setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                        setAudioSamplingRate(SAMPLE_RATE_HZ)
+                        setAudioEncodingBitRate(BIT_RATE_BPS)
+                        setAudioChannels(AUDIO_CHANNELS)
+                        setOutputFile(file.absolutePath)
+                        prepare()
+                        start()
+                    }
+                    mediaRecorder = recorder
                 }
 
-                mediaRecorder = recorder
                 activeRecordingId = insertedId
                 activeAudioFile = file
                 startedRealtimeMs = SystemClock.elapsedRealtime()
@@ -158,9 +169,9 @@ class VoiceRecordingService : Service() {
                     )
                 )
 
-                startTicker(insertedId, now, language, tone)
+                startTicker(insertedId, now, language, tone, whisperBoost)
             } catch (e: Exception) {
-                releaseRecorderSafely()
+                releaseActiveRecorderSafely(abortOnly = true)
                 releaseWakeLock()
                 if (insertedId > 0L) {
                     dao.deleteById(insertedId)
@@ -177,20 +188,31 @@ class VoiceRecordingService : Service() {
         }
     }
 
-    private fun startTicker(recordingId: Long, startedAtMs: Long, language: String, tone: String) {
+    private fun startTicker(
+        recordingId: Long,
+        startedAtMs: Long,
+        language: String,
+        tone: String,
+        whisperBoost: Boolean
+    ) {
         tickerJob?.cancel()
         tickerJob = serviceScope.launch {
             var lastNotificationSecond = -1L
             val notificationManager =
                 getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val displayLabel = if (whisperBoost) "$language • Whisper" else language
             while (isActive && isRecording) {
                 val elapsedMs = (SystemClock.elapsedRealtime() - startedRealtimeMs).coerceAtLeast(0L)
-                val rawAmp = try {
-                    mediaRecorder?.maxAmplitude ?: 0
-                } catch (_: Exception) {
-                    0
+                val normalizedAmp = if (whisperBoost) {
+                    whisperAmplitude
+                } else {
+                    val rawAmp = try {
+                        mediaRecorder?.maxAmplitude ?: 0
+                    } catch (_: Exception) {
+                        0
+                    }
+                    (rawAmp / 18000f).coerceIn(0f, 1f)
                 }
-                val normalizedAmp = (rawAmp / 18000f).coerceIn(0f, 1f)
 
                 VoiceFlowController.setUiState(
                     VoiceUiState.Recording(
@@ -209,13 +231,12 @@ class VoiceRecordingService : Service() {
                     val notif = NotificationHelper.buildRecordingNotification(
                         context = this@VoiceRecordingService,
                         elapsedMs = elapsedMs,
-                        targetLanguage = language,
+                        targetLanguage = displayLabel,
                         tone = tone
                     )
                     try {
                         notificationManager?.notify(NotificationHelper.NOTIFICATION_ID_RECORDING, notif)
                     } catch (_: SecurityException) {
-                        // Notification permission may have been revoked while recording.
                     }
                 }
 
@@ -238,10 +259,10 @@ class VoiceRecordingService : Service() {
         val audioFile = activeAudioFile
         val elapsedMs = (SystemClock.elapsedRealtime() - startedRealtimeMs).coerceAtLeast(0L)
 
-        val stoppedCleanly = stopRecorderSafely()
-        releaseWakeLock()
-
         serviceScope.launch {
+            val stoppedCleanly = stopActiveRecorderSafely()
+            releaseWakeLock()
+
             val validFile = audioFile != null && audioFile.exists() && audioFile.length() > 0L
             if (!stoppedCleanly || !validFile || recordingId <= 0L) {
                 if (recordingId > 0L) {
@@ -257,7 +278,6 @@ class VoiceRecordingService : Service() {
                     }
                 }
             } else {
-                // Save-first guarantee: audio file is flushed and Room DB updated BEFORE API call.
                 dao.updateAfterStop(
                     id = recordingId,
                     durationMs = elapsedMs,
@@ -290,12 +310,11 @@ class VoiceRecordingService : Service() {
         activeRecordingId = -1L
         activeAudioFile = null
 
-        releaseRecorderSafely()
-        releaseWakeLock()
-
         VoiceFlowController.setUiState(VoiceUiState.Cancelled)
 
         serviceScope.launch {
+            releaseActiveRecorderSafely(abortOnly = true)
+            releaseWakeLock()
             if (recordingId > 0L) {
                 dao.deleteById(recordingId)
             }
@@ -319,7 +338,12 @@ class VoiceRecordingService : Service() {
         }
     }
 
-    private fun stopRecorderSafely(): Boolean {
+    private fun stopActiveRecorderSafely(): Boolean {
+        val wRecorder = whisperRecorder
+        if (wRecorder != null) {
+            whisperRecorder = null
+            return wRecorder.stop()
+        }
         val recorder = mediaRecorder ?: return false
         mediaRecorder = null
         return try {
@@ -339,7 +363,12 @@ class VoiceRecordingService : Service() {
         }
     }
 
-    private fun releaseRecorderSafely() {
+    private fun releaseActiveRecorderSafely(abortOnly: Boolean) {
+        val wRecorder = whisperRecorder
+        if (wRecorder != null) {
+            whisperRecorder = null
+            if (abortOnly) wRecorder.abort() else wRecorder.stop()
+        }
         val recorder = mediaRecorder ?: return
         mediaRecorder = null
         try {
@@ -365,7 +394,6 @@ class VoiceRecordingService : Service() {
                 "VoiceFlowAI::RecordingWakeLock"
             ).apply {
                 setReferenceCounted(false)
-                // Safety cap of 3 hours so lock can never leak indefinitely.
                 acquire(3L * 60L * 60L * 1000L)
             }
         } catch (_: Exception) {
@@ -390,13 +418,15 @@ class VoiceRecordingService : Service() {
 
     override fun onDestroy() {
         if (isRecording) {
-            // Preserve audio if OS ever destroys the service unexpectedly.
             isRecording = false
             tickerJob?.cancel()
             val id = activeRecordingId
             val elapsedMs = (SystemClock.elapsedRealtime() - startedRealtimeMs).coerceAtLeast(0L)
             val file = activeAudioFile
-            releaseRecorderSafely()
+            val wRecorder = whisperRecorder
+            whisperRecorder = null
+            wRecorder?.stop()
+            releaseActiveRecorderSafely(abortOnly = false)
             releaseWakeLock()
             if (id > 0L && file != null && file.exists() && file.length() > 0L) {
                 serviceScope.launch {
@@ -409,7 +439,7 @@ class VoiceRecordingService : Service() {
                 }
             }
         } else {
-            releaseRecorderSafely()
+            releaseActiveRecorderSafely(abortOnly = true)
             releaseWakeLock()
         }
         serviceScope.cancel()
@@ -422,6 +452,7 @@ class VoiceRecordingService : Service() {
         const val ACTION_CANCEL = "com.voiceflow.keyboard.action.CANCEL_RECORDING"
         const val EXTRA_LANGUAGE = "extra_language"
         const val EXTRA_TONE = "extra_tone"
+        const val EXTRA_WHISPER_BOOST = "extra_whisper_boost"
         const val RECORDINGS_DIR_NAME = "recordings"
 
         private const val SAMPLE_RATE_HZ = 16_000
@@ -429,11 +460,12 @@ class VoiceRecordingService : Service() {
         private const val AUDIO_CHANNELS = 1
         private const val TICK_INTERVAL_MS = 180L
 
-        fun start(context: Context, language: String, tone: String) {
+        fun start(context: Context, language: String, tone: String, whisperBoost: Boolean = false) {
             val intent = Intent(context, VoiceRecordingService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_LANGUAGE, language)
                 putExtra(EXTRA_TONE, tone)
+                putExtra(EXTRA_WHISPER_BOOST, whisperBoost)
             }
             ContextCompat.startForegroundService(context, intent)
         }

@@ -5,6 +5,13 @@
     <color name="vf_surface_pressed">#262E40</color>
     <color name="vf_border">#2A3347</color>
 
+    <!-- Typing QWERTY slate palette -->
+    <color name="vf_qwerty_bg">#0F172A</color>
+    <color name="vf_qwerty_key">#1E293B</color>
+    <color name="vf_qwerty_key_pressed">#334155</color>
+    <color name="vf_qwerty_key_special">#273449</color>
+    <color name="vf_qwerty_key_border">#334155</color>
+
     <color name="vf_primary">#6C7CFF</color>
     <color name="vf_primary_dim">#252B52</color>
     <color name="vf_accent_cyan">#38BDF8</color>

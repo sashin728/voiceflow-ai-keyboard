@@ -17,7 +17,9 @@ data class AppSettingsSnapshot(
     val activeTone: String = OutputModes.DEFAULT_TONE,
     val recentCustomLanguages: List<String> = emptyList(),
     val autoRetryEnabled: Boolean = true,
-    val autoCopyToClipboard: Boolean = true
+    val autoCopyToClipboard: Boolean = true,
+    val defaultWhisperBoost: Boolean = false,
+    val activeWhisperBoost: Boolean = false
 )
 
 class AppPreferences(context: Context) {
@@ -143,6 +145,24 @@ class AppPreferences(context: Context) {
         refreshSnapshot()
     }
 
+    fun isDefaultWhisperBoostEnabled(): Boolean = prefs.getBoolean(KEY_DEFAULT_WHISPER_BOOST, false)
+
+    fun setDefaultWhisperBoostEnabled(enabled: Boolean) {
+        prefs.edit()
+            .putBoolean(KEY_DEFAULT_WHISPER_BOOST, enabled)
+            .putBoolean(KEY_ACTIVE_WHISPER_BOOST, enabled)
+            .apply()
+        refreshSnapshot()
+    }
+
+    fun isActiveWhisperBoostEnabled(): Boolean =
+        prefs.getBoolean(KEY_ACTIVE_WHISPER_BOOST, isDefaultWhisperBoostEnabled())
+
+    fun setActiveWhisperBoostEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ACTIVE_WHISPER_BOOST, enabled).apply()
+        refreshSnapshot()
+    }
+
     fun refreshSnapshot() {
         _settingsFlow.value = readSnapshot()
     }
@@ -159,7 +179,9 @@ class AppPreferences(context: Context) {
             activeTone = getActiveTone(),
             recentCustomLanguages = getRecentCustomLanguages(),
             autoRetryEnabled = isAutoRetryEnabled(),
-            autoCopyToClipboard = isAutoCopyToClipboardEnabled()
+            autoCopyToClipboard = isAutoCopyToClipboardEnabled(),
+            defaultWhisperBoost = isDefaultWhisperBoostEnabled(),
+            activeWhisperBoost = isActiveWhisperBoostEnabled()
         )
     }
 
@@ -173,6 +195,8 @@ class AppPreferences(context: Context) {
         private const val KEY_RECENT_CUSTOM_LANGUAGES = "recent_custom_languages"
         private const val KEY_AUTO_RETRY = "auto_retry_enabled"
         private const val KEY_AUTO_COPY = "auto_copy_to_clipboard"
+        private const val KEY_DEFAULT_WHISPER_BOOST = "default_whisper_boost"
+        private const val KEY_ACTIVE_WHISPER_BOOST = "active_whisper_boost"
         private const val MAX_CUSTOM_LANGUAGES = 8
 
         @Volatile

@@ -138,7 +138,8 @@ class TranscriptionCoordinator(context: Context) {
                 model = model,
                 audioFile = audioFile,
                 targetLanguage = record.targetLanguage,
-                tone = record.tone
+                tone = record.tone,
+                whisperBoostUsed = record.whisperBoostUsed
             )
 
             val transcript = result.text.trim()

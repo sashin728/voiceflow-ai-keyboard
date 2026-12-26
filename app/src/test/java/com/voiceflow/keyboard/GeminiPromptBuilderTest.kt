@@ -45,4 +45,17 @@ class GeminiPromptBuilderTest {
         assertEquals("1.0 KB", FormatUtils.formatFileSize(1024L))
         assertEquals("5.00 MB", FormatUtils.formatFileSize(5L * 1024L * 1024L))
     }
+
+    @Test
+    fun whisperInstructionAddedOnlyWhenWhisperBoostEnabled() {
+        val normalSys = GeminiPromptBuilder.buildSystemInstruction("Hinglish", "Clean", whisperBoostUsed = false)
+        val whisperSys = GeminiPromptBuilder.buildSystemInstruction("Hinglish", "Clean", whisperBoostUsed = true)
+        val normalUser = GeminiPromptBuilder.buildUserPrompt("Hinglish", "Clean", whisperBoostUsed = false)
+        val whisperUser = GeminiPromptBuilder.buildUserPrompt("Hinglish", "Clean", whisperBoostUsed = true)
+
+        assertTrue(!normalSys.contains(GeminiPromptBuilder.WHISPER_INSTRUCTION))
+        assertTrue(whisperSys.contains(GeminiPromptBuilder.WHISPER_INSTRUCTION))
+        assertTrue(!normalUser.contains(GeminiPromptBuilder.WHISPER_INSTRUCTION))
+        assertTrue(whisperUser.contains(GeminiPromptBuilder.WHISPER_INSTRUCTION))
+    }
 }

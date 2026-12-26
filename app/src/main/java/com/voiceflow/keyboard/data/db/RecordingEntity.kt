@@ -15,5 +15,6 @@ data class RecordingEntity(
     val tone: String,
     val status: String = RecordingStatus.RECORDING,
     val transcriptText: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val whisperBoostUsed: Boolean = false
 )
