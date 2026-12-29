@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.voiceflow.keyboard.BuildConfig
 import com.voiceflow.keyboard.data.db.VoiceFlowDatabase
 import com.voiceflow.keyboard.data.model.RecordingType
 import com.voiceflow.keyboard.data.prefs.AppPreferences
@@ -53,6 +54,8 @@ import com.voiceflow.keyboard.service.VoiceFlowController
 import com.voiceflow.keyboard.service.VoiceRecordingService
 import com.voiceflow.keyboard.translator.FloatingTranslateBubbleService
 import com.voiceflow.keyboard.ui.audio.AudioPlayerManager
+import com.voiceflow.keyboard.ui.components.UpdateDialog
+import com.voiceflow.keyboard.ui.components.UpdateDownloadState
 import com.voiceflow.keyboard.ui.screens.HistoryScreen
 import com.voiceflow.keyboard.ui.screens.MeetingScreen
 import com.voiceflow.keyboard.ui.screens.SettingsScreen
@@ -66,6 +69,10 @@ import com.voiceflow.keyboard.ui.theme.VfSurface
 import com.voiceflow.keyboard.ui.theme.VfTextPrimary
 import com.voiceflow.keyboard.ui.theme.VfTextSecondary
 import com.voiceflow.keyboard.ui.theme.VoiceFlowTheme
+import com.voiceflow.keyboard.updater.ApkInstaller
+import com.voiceflow.keyboard.updater.UpdateCheckResult
+import com.voiceflow.keyboard.updater.UpdateChecker
+import com.voiceflow.keyboard.updater.UpdatePolicy
 import com.voiceflow.keyboard.util.PermissionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -75,18 +82,19 @@ import java.io.File
 class MainActivity : ComponentActivity() {
 
     private var requestedTab by mutableStateOf(TAB_SETUP)
+    private var openUpdateDialogRequested by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        intent?.getStringExtra(EXTRA_OPEN_TAB)?.let { tab ->
-            if (tab in ALL_TABS) requestedTab = tab
-        }
+        handleIntentExtras(intent)
 
         setContent {
             VoiceFlowTheme {
                 VaaniFlowCompanionApp(
                     selectedTab = requestedTab,
-                    onTabSelected = { requestedTab = it }
+                    onTabSelected = { requestedTab = it },
+                    openUpdateDialogRequested = openUpdateDialogRequested,
+                    onConsumeOpenUpdateDialog = { openUpdateDialogRequested = false }
                 )
             }
         }
@@ -94,13 +102,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra(EXTRA_OPEN_TAB)?.let { tab ->
+        handleIntentExtras(intent)
+    }
+
+    private fun handleIntentExtras(intent: Intent?) {
+        intent?.getStringExtra(EXTRA_OPEN_TAB)?.let { tab ->
             if (tab in ALL_TABS) requestedTab = tab
+        }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_UPDATE_DIALOG, false) == true) {
+            openUpdateDialogRequested = true
         }
     }
 
     companion object {
         const val EXTRA_OPEN_TAB = "extra_open_tab"
+        const val EXTRA_OPEN_UPDATE_DIALOG = "extra_open_update_dialog"
         const val TAB_SETUP = "setup"
         const val TAB_MEETING = "meeting"
         const val TAB_HISTORY = "history"
@@ -113,7 +129,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun VaaniFlowCompanionApp(
     selectedTab: String,
-    onTabSelected: (String) -> Unit
+    onTabSelected: (String) -> Unit,
+    openUpdateDialogRequested: Boolean,
+    onConsumeOpenUpdateDialog: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -124,6 +142,7 @@ private fun VaaniFlowCompanionApp(
     val dao = remember { VoiceFlowDatabase.getInstance(context).recordingDao() }
     val coordinator = remember { TranscriptionCoordinator.getInstance(context) }
     val playerManager = remember { AudioPlayerManager() }
+    val updateChecker = remember { UpdateChecker() }
 
     val settings by prefs.settingsFlow.collectAsState()
     val dictations by dao.observeByType(RecordingType.DICTATION).collectAsState(initial = emptyList())
@@ -138,12 +157,93 @@ private fun VaaniFlowCompanionApp(
         mutableStateOf(readTranslatorStatus(context))
     }
 
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusMessage by remember { mutableStateOf<String?>(null) }
+    var downloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
+    var pendingApkFile by remember { mutableStateOf<File?>(null) }
+
+    fun showMessage(msg: String) {
+        scope.launch { snackbarHostState.showSnackbar(msg) }
+    }
+
+    fun checkForUpdates(manual: Boolean) {
+        if (isCheckingUpdate) return
+        val now = System.currentTimeMillis()
+        if (!manual && UpdatePolicy.shouldThrottleCheck(prefs.getLastUpdateCheckMs(), now)) {
+            return
+        }
+        isCheckingUpdate = true
+        scope.launch {
+            val result = updateChecker.checkForUpdate(BuildConfig.VERSION_CODE)
+            isCheckingUpdate = false
+            prefs.setLastUpdateCheckMs(System.currentTimeMillis())
+            when (result) {
+                is UpdateCheckResult.Available -> {
+                    prefs.saveAvailableUpdate(result.info)
+                    updateStatusMessage = "Update v${result.info.versionName} is available."
+                    if (manual || result.info.versionCode > prefs.getDismissedUpdateVersionCode()) {
+                        showUpdateDialog = true
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    prefs.clearAvailableUpdate()
+                    updateStatusMessage = "You're up to date (v${BuildConfig.VERSION_NAME})."
+                    if (manual) showMessage("VaaniFlow v${BuildConfig.VERSION_NAME} is up to date.")
+                }
+                is UpdateCheckResult.Error -> {
+                    updateStatusMessage = result.message
+                    if (manual) showMessage(result.message)
+                }
+            }
+        }
+    }
+
+    fun launchInstallerOrRequestPermission(apkFile: File) {
+        if (ApkInstaller.canRequestPackageInstalls(context)) {
+            downloadState = UpdateDownloadState.ReadyToInstall
+            try {
+                ApkInstaller.launchPackageInstaller(context, apkFile)
+            } catch (e: Exception) {
+                downloadState = UpdateDownloadState.Failed("Could not open installer: ${e.message ?: "Error"}")
+            }
+        } else {
+            downloadState = UpdateDownloadState.NeedsInstallPermission
+        }
+    }
+
     fun refreshSetupStatus() {
         prefs.refreshSnapshot()
+        // Clear cached update metadata once the user has installed the newer build.
+        val cachedUpdate = prefs.getAvailableUpdate()
+        if (cachedUpdate != null && !UpdatePolicy.isUpdateAvailable(cachedUpdate.versionCode, BuildConfig.VERSION_CODE)) {
+            prefs.clearAvailableUpdate()
+        }
         setupStatus = readSetupStatus(context, prefs.getApiKey().isNotBlank())
         translatorStatus = readTranslatorStatus(context)
         if (prefs.isScreenTranslateBubbleEnabled() && translatorStatus.overlayGranted) {
             FloatingTranslateBubbleService.show(context)
+        }
+        if (downloadState is UpdateDownloadState.NeedsInstallPermission &&
+            ApkInstaller.canRequestPackageInstalls(context)
+        ) {
+            pendingApkFile?.takeIf { it.exists() }?.let { launchInstallerOrRequestPermission(it) }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        checkForUpdates(manual = false)
+    }
+
+    LaunchedEffect(openUpdateDialogRequested, settings.availableUpdate) {
+        if (openUpdateDialogRequested) {
+            onConsumeOpenUpdateDialog()
+            val known = prefs.getAvailableUpdate()
+            if (known != null && UpdatePolicy.isUpdateAvailable(known.versionCode, BuildConfig.VERSION_CODE)) {
+                showUpdateDialog = true
+            } else {
+                checkForUpdates(manual = true)
+            }
         }
     }
 
@@ -186,10 +286,6 @@ private fun VaaniFlowCompanionApp(
                 if (granted) "Notifications enabled." else "Notifications show the live timer and controls."
             )
         }
-    }
-
-    fun showMessage(msg: String) {
-        scope.launch { snackbarHostState.showSnackbar(msg) }
     }
 
     Scaffold(
@@ -369,6 +465,13 @@ private fun VaaniFlowCompanionApp(
                         prefs = prefs,
                         settings = settings,
                         translatorStatus = translatorStatus,
+                        isCheckingUpdate = isCheckingUpdate,
+                        updateStatusMessage = updateStatusMessage,
+                        onCheckForUpdates = { checkForUpdates(manual = true) },
+                        onOpenUpdateDialog = {
+                            downloadState = UpdateDownloadState.Idle
+                            showUpdateDialog = true
+                        },
                         onRequestOverlayPermission = {
                             val intent = Intent(
                                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -437,6 +540,53 @@ private fun VaaniFlowCompanionApp(
                 }
             }
         }
+    }
+
+    val dialogInfo = settings.availableUpdate?.takeIf {
+        UpdatePolicy.isUpdateAvailable(it.versionCode, BuildConfig.VERSION_CODE)
+    }
+    if (showUpdateDialog && dialogInfo != null) {
+        UpdateDialog(
+            info = dialogInfo,
+            downloadState = downloadState,
+            onUpdateNow = {
+                scope.launch {
+                    val destFile = ApkInstaller.getUpdateApkFile(context)
+                    pendingApkFile = destFile
+                    downloadState = UpdateDownloadState.Downloading(0L, -1L)
+                    try {
+                        updateChecker.downloadApk(dialogInfo.downloadUrl, destFile) { done, total ->
+                            scope.launch {
+                                if (downloadState is UpdateDownloadState.Downloading) {
+                                    downloadState = UpdateDownloadState.Downloading(done, total)
+                                }
+                            }
+                        }
+                        launchInstallerOrRequestPermission(destFile)
+                    } catch (e: Exception) {
+                        downloadState = UpdateDownloadState.Failed(
+                            e.message ?: "Download failed. Please check your connection and try again."
+                        )
+                    }
+                }
+            },
+            onOpenInstallSettings = {
+                try {
+                    ApkInstaller.openInstallUnknownAppsSettings(context)
+                } catch (e: Exception) {
+                    showMessage("Open app info and enable \"Install unknown apps\".")
+                }
+            },
+            onInstallDownloaded = {
+                pendingApkFile?.takeIf { it.exists() }?.let { launchInstallerOrRequestPermission(it) }
+                    ?: run { downloadState = UpdateDownloadState.Failed("Downloaded APK not found. Retry download.") }
+            },
+            onDismiss = {
+                prefs.setDismissedUpdateVersionCode(dialogInfo.versionCode)
+                showUpdateDialog = false
+                downloadState = UpdateDownloadState.Idle
+            }
+        )
     }
 }
 

@@ -36,4 +36,6 @@
     <string name="notif_listener_label">VaaniFlow Message Translator</string>
     <string name="notif_channel_translation_name">Translated Messages</string>
     <string name="notif_channel_translation_desc">Shows auto-translated previews of incoming WhatsApp, Instagram, and Messenger notifications.</string>
+    <string name="notif_channel_updates_name">App Updates</string>
+    <string name="notif_channel_updates_desc">Notifies once when a newer signed version of VaaniFlow is ready to install.</string>
 </resources>

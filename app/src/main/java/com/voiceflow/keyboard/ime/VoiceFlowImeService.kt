@@ -30,6 +30,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.voiceflow.keyboard.BuildConfig
 import com.voiceflow.keyboard.R
 import com.voiceflow.keyboard.data.db.RecordingEntity
 import com.voiceflow.keyboard.data.db.VoiceFlowDatabase
@@ -44,6 +45,7 @@ import com.voiceflow.keyboard.service.VoiceRecordingService
 import com.voiceflow.keyboard.service.VoiceUiState
 import com.voiceflow.keyboard.ui.CustomLanguageActivity
 import com.voiceflow.keyboard.ui.MainActivity
+import com.voiceflow.keyboard.updater.UpdatePolicy
 import com.voiceflow.keyboard.util.ClipboardHelper
 import com.voiceflow.keyboard.util.FormatUtils
 import com.voiceflow.keyboard.util.PermissionHelper
@@ -75,6 +77,9 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
     private var clipTranslateJob: Job? = null
 
     private var rootView: View? = null
+    private var updatePill: View? = null
+    private var tvUpdatePillLabel: TextView? = null
+    private var btnUpdatePillDismiss: View? = null
     private var containerVoice: View? = null
     private var containerTyping: View? = null
     private var keyCanvasView: VaaniFlowKeyCanvasView? = null
@@ -172,6 +177,21 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
             val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             view.setPadding(0, 0, 0, navBars.bottom)
             insets
+        }
+
+        updatePill = root.findViewById(R.id.update_pill)
+        tvUpdatePillLabel = root.findViewById(R.id.tv_update_pill_label)
+        btnUpdatePillDismiss = root.findViewById(R.id.btn_update_pill_dismiss)
+        tvUpdatePillLabel?.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            openUpdateDialog()
+        }
+        btnUpdatePillDismiss?.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            prefs.getAvailableUpdate()?.let { info ->
+                prefs.setDismissedUpdateVersionCode(info.versionCode)
+            }
+            renderUpdatePill()
         }
 
         containerVoice = root.findViewById(R.id.container_voice)
@@ -326,6 +346,7 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         renderAutoCorrectPills()
         renderTypeTranslateBar()
         renderPasteButtons()
+        renderUpdatePill()
         renderVoiceState(VoiceFlowController.uiState.value)
         syncKeyCanvas()
         applyKeyboardModeVisibility()
@@ -357,6 +378,7 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         renderAutoCorrectPills()
         renderTypeTranslateBar()
         renderPasteButtons()
+        renderUpdatePill()
         applyKeyboardModeVisibility()
         syncKeyCanvas()
         rootView?.let { ViewCompat.requestApplyInsets(it) }
@@ -989,6 +1011,7 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
                     renderWhisperBoostPill()
                     renderAutoCorrectPills()
                     renderTypeTranslateBar()
+                    renderUpdatePill()
                 }
             }
             launch {
@@ -1453,6 +1476,29 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
     private fun showImePicker() {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.showInputMethodPicker()
+    }
+
+    private fun renderUpdatePill() {
+        val info = prefs.getAvailableUpdate()
+        val show = info != null && UpdatePolicy.shouldShowKeyboardPill(
+            remoteVersionCode = info.versionCode,
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            dismissedVersionCode = prefs.getDismissedUpdateVersionCode()
+        )
+        if (show && info != null) {
+            tvUpdatePillLabel?.text = "⬆ Update v${info.versionName}"
+            updatePill?.visibility = View.VISIBLE
+        } else {
+            updatePill?.visibility = View.GONE
+        }
+    }
+
+    private fun openUpdateDialog() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_UPDATE_DIALOG, true)
+        }
+        startActivity(intent)
     }
 
     private fun openCompanionTab(tab: String) {

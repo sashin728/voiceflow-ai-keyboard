@@ -37,6 +37,9 @@ https://github.com/sashin728/voiceflow-ai-keyboard/releases/latest/download/Vaan
 - **Offline Retry & Zero Data Loss**
   - Every dictation and meeting recording is saved to local app storage and Room DB *before* calling Gemini. Audio is never deleted on failure; retry with 1 tap or automatically via WorkManager when internet returns.
   - Uses **`gemini-3.5-flash-lite`** by default (switchable to **`gemini-3.8-flash`** or any custom model ID), inline Base64 ≤ 20 MB, and Gemini Files API resumable upload > 20 MB (auto-deleted remotely after success). No deprecated sampling parameters are sent.
+- **Permanent Release Signing & Auto-Updater**
+  - Releases are permanently signed via GitHub Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) so updates always install in-place without losing your API key, settings, or history.
+  - Checks `version.json` on GitHub Releases every 24 hours (plus throttled check on app open and manual check in **Settings → App Updates**) and surfaces a dismissible keyboard top pill, a 1-time notification, and an in-app updater dialog with live download progress.
 
 ---
 

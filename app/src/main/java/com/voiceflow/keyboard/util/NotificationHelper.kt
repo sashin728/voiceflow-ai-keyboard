@@ -16,14 +16,17 @@ import com.voiceflow.keyboard.R
 import com.voiceflow.keyboard.data.model.RecordingType
 import com.voiceflow.keyboard.service.VoiceRecordingService
 import com.voiceflow.keyboard.ui.MainActivity
+import com.voiceflow.keyboard.updater.AppUpdateInfo
 
 object NotificationHelper {
     const val CHANNEL_RECORDING = "vaaniflow_recording_channel"
     const val CHANNEL_TRANSCRIPT = "vaaniflow_transcript_channel"
     const val CHANNEL_TRANSLATION = "vaaniflow_translation_channel"
+    const val CHANNEL_UPDATES = "vaaniflow_updates_channel"
     const val NOTIFICATION_ID_RECORDING = 1001
     const val NOTIFICATION_ID_TRANSCRIPT = 1002
     const val NOTIFICATION_ID_MEETING = 1003
+    const val NOTIFICATION_ID_UPDATE = 1004
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -58,9 +61,19 @@ object NotificationHelper {
             setShowBadge(true)
         }
 
+        val updatesChannel = NotificationChannel(
+            CHANNEL_UPDATES,
+            context.getString(R.string.notif_channel_updates_name),
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = context.getString(R.string.notif_channel_updates_desc)
+            setShowBadge(true)
+        }
+
         manager.createNotificationChannel(recordingChannel)
         manager.createNotificationChannel(transcriptChannel)
         manager.createNotificationChannel(translationChannel)
+        manager.createNotificationChannel(updatesChannel)
     }
 
     fun buildRecordingNotification(
@@ -251,6 +264,39 @@ object NotificationHelper {
 
         try {
             NotificationManagerCompat.from(context).notify(notificationId, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun showUpdateAvailableNotification(context: Context, info: AppUpdateInfo) {
+        if (!canPostNotifications(context)) return
+        ensureChannels(context)
+
+        val openUpdateIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_UPDATE_DIALOG, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            6,
+            openUpdateIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val title = "VaaniFlow v${info.versionName} Available"
+        val body = "VaaniFlow v${info.versionName} Available — Tap to update (your API key & history stay safe)"
+        val notification = NotificationCompat.Builder(context, CHANNEL_UPDATES)
+            .setSmallIcon(R.drawable.ic_notification_mic)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_UPDATE, notification)
         } catch (_: SecurityException) {
         }
     }

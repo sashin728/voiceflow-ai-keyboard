@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.voiceflow.keyboard.BuildConfig
 import com.voiceflow.keyboard.data.gemini.GeminiApiClient
 import com.voiceflow.keyboard.data.gemini.GeminiKeyTestResult
 import com.voiceflow.keyboard.data.model.OutputModes
@@ -61,6 +62,7 @@ import com.voiceflow.keyboard.data.model.OutputTone
 import com.voiceflow.keyboard.data.prefs.AppPreferences
 import com.voiceflow.keyboard.data.prefs.AppSettingsSnapshot
 import com.voiceflow.keyboard.ime.KeyboardMode
+import com.voiceflow.keyboard.updater.UpdatePolicy
 import com.voiceflow.keyboard.ui.theme.VfAccentCyan
 import com.voiceflow.keyboard.ui.theme.VfBorder
 import com.voiceflow.keyboard.ui.theme.VfPrimary
@@ -83,6 +85,10 @@ fun SettingsScreen(
     prefs: AppPreferences,
     settings: AppSettingsSnapshot,
     translatorStatus: TranslatorPermissionStatus,
+    isCheckingUpdate: Boolean,
+    updateStatusMessage: String?,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenNotificationListenerSettings: () -> Unit,
@@ -750,6 +756,80 @@ fun SettingsScreen(
                     checked = settings.defaultWhisperBoost,
                     onCheckedChange = { prefs.setDefaultWhisperBoostEnabled(it) }
                 )
+            }
+        }
+
+        // 5. App Updates (Permanent Release Signing + Auto-Updater)
+        val availableUpdate = settings.availableUpdate?.takeIf {
+            UpdatePolicy.isUpdateAvailable(it.versionCode, BuildConfig.VERSION_CODE)
+        }
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = VfSurface,
+            border = BorderStroke(1.dp, if (availableUpdate != null) VfAccentCyan.copy(alpha = 0.6f) else VfBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "App Updates",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = VfAccentCyan
+                    )
+                }
+                Text(
+                    text = if (availableUpdate != null) {
+                        "VaaniFlow v${availableUpdate.versionName} is ready — updates in place without losing your API key or history."
+                    } else {
+                        updateStatusMessage ?: "Auto-checks every 24 hours via GitHub Releases (zero API rate limits)."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (availableUpdate != null) VfSuccess else VfTextSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onCheckForUpdates,
+                        enabled = !isCheckingUpdate,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = VfAccentCyan
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Checking…")
+                        } else {
+                            Text("Check for Updates")
+                        }
+                    }
+                    if (availableUpdate != null) {
+                        Button(
+                            onClick = onOpenUpdateDialog,
+                            colors = ButtonDefaults.buttonColors(containerColor = VfPrimary),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Update v${availableUpdate.versionName}", color = Color.White)
+                        }
+                    }
+                }
             }
         }
 

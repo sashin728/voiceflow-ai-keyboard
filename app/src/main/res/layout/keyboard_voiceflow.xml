@@ -1,9 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/kb_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/vf_bg_obsidian">
+    android:background="@color/vf_bg_obsidian"
+    android:orientation="vertical">
+
+    <!-- Non-intrusive Auto-Update Pill (shown in Voice & Typing when a newer version exists) -->
+    <LinearLayout
+        android:id="@+id/update_pill"
+        android:layout_width="wrap_content"
+        android:layout_height="26dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="2dp"
+        android:background="@drawable/bg_update_pill"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingEnd="4dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tv_update_pill_label"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:paddingEnd="6dp"
+            android:text="⬆ Update available"
+            android:textColor="@color/vf_accent_cyan"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btn_update_pill_dismiss"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:clickable="true"
+            android:contentDescription="Dismiss update"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="✕"
+            android:textColor="@color/vf_text_secondary"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
     <!-- ==================== 1. VOICE MODE ==================== -->
     <LinearLayout
@@ -892,4 +935,4 @@
             android:layout_height="wrap_content" />
     </LinearLayout>
 
-</FrameLayout>
+</LinearLayout>

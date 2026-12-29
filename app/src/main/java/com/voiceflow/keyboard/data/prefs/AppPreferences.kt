@@ -5,6 +5,7 @@ import com.voiceflow.keyboard.data.model.OutputModes
 import com.voiceflow.keyboard.data.model.OutputTone
 import com.voiceflow.keyboard.ime.KeyboardMode
 import com.voiceflow.keyboard.ime.UnicodeFontStyle
+import com.voiceflow.keyboard.updater.AppUpdateInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,7 +28,11 @@ data class AppSettingsSnapshot(
     val activeFontStyle: UnicodeFontStyle = UnicodeFontStyle.NORMAL,
     val screenTranslateBubbleEnabled: Boolean = false,
     val notificationTranslateEnabled: Boolean = false,
-    val readingLanguage: String = DEFAULT_READING_LANGUAGE
+    val readingLanguage: String = DEFAULT_READING_LANGUAGE,
+    val availableUpdate: AppUpdateInfo? = null,
+    val notifiedUpdateVersionCode: Int = 0,
+    val dismissedUpdateVersionCode: Int = 0,
+    val lastUpdateCheckMs: Long = 0L
 ) {
     companion object {
         const val DEFAULT_READING_LANGUAGE = "Hindi"
@@ -249,6 +254,64 @@ class AppPreferences(context: Context) {
         refreshSnapshot()
     }
 
+    fun getAvailableUpdate(): AppUpdateInfo? {
+        val code = prefs.getInt(KEY_UPDATE_VERSION_CODE, 0)
+        val name = prefs.getString(KEY_UPDATE_VERSION_NAME, "").orEmpty().trim()
+        val url = prefs.getString(KEY_UPDATE_DOWNLOAD_URL, "").orEmpty().trim()
+        val changelog = prefs.getString(KEY_UPDATE_CHANGELOG, "").orEmpty().trim()
+        return if (code > 0 && name.isNotEmpty() && url.startsWith("https://")) {
+            AppUpdateInfo(
+                versionCode = code,
+                versionName = name,
+                downloadUrl = url,
+                changelog = changelog.ifEmpty { "Bug fixes and improvements." }
+            )
+        } else {
+            null
+        }
+    }
+
+    fun saveAvailableUpdate(info: AppUpdateInfo) {
+        prefs.edit()
+            .putInt(KEY_UPDATE_VERSION_CODE, info.versionCode)
+            .putString(KEY_UPDATE_VERSION_NAME, info.versionName)
+            .putString(KEY_UPDATE_DOWNLOAD_URL, info.downloadUrl)
+            .putString(KEY_UPDATE_CHANGELOG, info.changelog)
+            .commit()
+        refreshSnapshot()
+    }
+
+    fun clearAvailableUpdate() {
+        prefs.edit()
+            .remove(KEY_UPDATE_VERSION_CODE)
+            .remove(KEY_UPDATE_VERSION_NAME)
+            .remove(KEY_UPDATE_DOWNLOAD_URL)
+            .remove(KEY_UPDATE_CHANGELOG)
+            .commit()
+        refreshSnapshot()
+    }
+
+    fun getNotifiedUpdateVersionCode(): Int = prefs.getInt(KEY_UPDATE_NOTIFIED_CODE, 0)
+
+    fun setNotifiedUpdateVersionCode(versionCode: Int) {
+        prefs.edit().putInt(KEY_UPDATE_NOTIFIED_CODE, versionCode).commit()
+        refreshSnapshot()
+    }
+
+    fun getDismissedUpdateVersionCode(): Int = prefs.getInt(KEY_UPDATE_DISMISSED_CODE, 0)
+
+    fun setDismissedUpdateVersionCode(versionCode: Int) {
+        prefs.edit().putInt(KEY_UPDATE_DISMISSED_CODE, versionCode).commit()
+        refreshSnapshot()
+    }
+
+    fun getLastUpdateCheckMs(): Long = prefs.getLong(KEY_UPDATE_LAST_CHECK_MS, 0L)
+
+    fun setLastUpdateCheckMs(timestampMs: Long) {
+        prefs.edit().putLong(KEY_UPDATE_LAST_CHECK_MS, timestampMs).commit()
+        refreshSnapshot()
+    }
+
     fun refreshSnapshot() {
         cachedActiveLanguage = null
         cachedActiveTone = null
@@ -275,7 +338,11 @@ class AppPreferences(context: Context) {
             activeFontStyle = getActiveFontStyle(),
             screenTranslateBubbleEnabled = isScreenTranslateBubbleEnabled(),
             notificationTranslateEnabled = isNotificationTranslateEnabled(),
-            readingLanguage = getReadingLanguage()
+            readingLanguage = getReadingLanguage(),
+            availableUpdate = getAvailableUpdate(),
+            notifiedUpdateVersionCode = getNotifiedUpdateVersionCode(),
+            dismissedUpdateVersionCode = getDismissedUpdateVersionCode(),
+            lastUpdateCheckMs = getLastUpdateCheckMs()
         )
     }
 
@@ -297,6 +364,13 @@ class AppPreferences(context: Context) {
         private const val KEY_SCREEN_TRANSLATE_BUBBLE = "screen_translate_bubble_enabled"
         private const val KEY_NOTIFICATION_TRANSLATE = "notification_translate_enabled"
         private const val KEY_READING_LANGUAGE = "reading_language"
+        private const val KEY_UPDATE_VERSION_CODE = "update_version_code"
+        private const val KEY_UPDATE_VERSION_NAME = "update_version_name"
+        private const val KEY_UPDATE_DOWNLOAD_URL = "update_download_url"
+        private const val KEY_UPDATE_CHANGELOG = "update_changelog"
+        private const val KEY_UPDATE_NOTIFIED_CODE = "update_notified_version_code"
+        private const val KEY_UPDATE_DISMISSED_CODE = "update_dismissed_version_code"
+        private const val KEY_UPDATE_LAST_CHECK_MS = "update_last_check_ms"
         private const val MAX_CUSTOM_LANGUAGES = 8
 
         @Volatile

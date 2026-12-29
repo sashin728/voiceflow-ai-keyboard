@@ -26,17 +26,52 @@ jobs:
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
 
-      - name: Run Unit Tests & Build Debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+      - name: Decode permanent release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" || { echo "Missing KEYSTORE_BASE64 secret"; exit 1; }
+          test -n "$KEYSTORE_PASSWORD" || { echo "Missing KEYSTORE_PASSWORD secret"; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "Missing KEY_ALIAS secret"; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "Missing KEY_PASSWORD secret"; exit 1; }
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/vaaniflow-release.jks"
+          test -s "${RUNNER_TEMP}/vaaniflow-release.jks"
 
-      - name: Prepare direct APK asset
-        run: cp app/build/outputs/apk/debug/app-debug.apk VaaniFlow.apk
+      - name: Run Unit Tests & Build Signed Release APK
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/vaaniflow-release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew testDebugUnitTest assembleRelease --stacktrace
 
-      - name: Upload VaaniFlow.apk Workflow Artifact
+      - name: Prepare signed APK asset and version.json
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/release/app-release.apk VaaniFlow.apk
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.${GITHUB_RUN_NUMBER}"
+          CHANGELOG=$(git log -1 --pretty=%s)
+          jq -n \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg versionName "$VERSION_NAME" \
+            --arg downloadUrl "https://github.com/sashin728/voiceflow-ai-keyboard/releases/latest/download/VaaniFlow.apk" \
+            --arg changelog "$CHANGELOG" \
+            '{versionCode: $versionCode, versionName: $versionName, downloadUrl: $downloadUrl, changelog: $changelog}' \
+            > version.json
+          cat version.json
+
+      - name: Upload VaaniFlow.apk & version.json Workflow Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: VaaniFlow-APK
-          path: VaaniFlow.apk
+          path: |
+            VaaniFlow.apk
+            version.json
           if-no-files-found: error
           retention-days: 30
 
@@ -46,14 +81,23 @@ jobs:
           tag_name: latest
           name: VaaniFlow (Latest Build)
           body: |
-            ### Direct APK Download
+            ### Direct APK Download (Permanently Signed Release)
             Download **`VaaniFlow.apk`** below and install it on Android 8.0+ (API 26–35).
 
             No GitHub login is required using the direct link:
             https://github.com/sashin728/voiceflow-ai-keyboard/releases/latest/download/VaaniFlow.apk
 
+            Updates are permanently signed with the same release key so future versions update in-place without losing your API key or history.
+            *(If upgrading from an older pre-signed debug build, uninstall it once before installing this release.)*
+
             > **Bring Your Own Key (BYOK):** VaaniFlow does not bundle any API key. Add your own free Gemini API key from Google AI Studio inside the **Settings** tab after installing.
-          files: VaaniFlow.apk
+          files: |
+            VaaniFlow.apk
+            version.json
           make_latest: 'true'
           draft: false
           prerelease: false
+
+      - name: Cleanup temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/vaaniflow-release.jks"
