@@ -71,11 +71,22 @@ import com.voiceflow.keyboard.ui.theme.VfSurfaceElevated
 import com.voiceflow.keyboard.ui.theme.VfTextSecondary
 import kotlinx.coroutines.launch
 
+data class TranslatorPermissionStatus(
+    val overlayGranted: Boolean,
+    val accessibilityGranted: Boolean,
+    val notificationListenerGranted: Boolean
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     prefs: AppPreferences,
     settings: AppSettingsSnapshot,
+    translatorStatus: TranslatorPermissionStatus,
+    onRequestOverlayPermission: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenNotificationListenerSettings: () -> Unit,
+    onToggleFloatingBubble: (Boolean) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -537,6 +548,169 @@ fun SettingsScreen(
                             selectedContainerColor = VfPrimary,
                             selectedLabelColor = Color.White
                         )
+                    )
+                }
+            }
+        }
+
+        // 3c. Screen Translator (Floating Bubble + Incoming Notification Auto-Translate)
+        var customReadingLang by remember {
+            mutableStateOf(
+                if (listOf("Hindi", "Hinglish", "Marathi", "English").any { it.equals(settings.readingLanguage, true) }) ""
+                else settings.readingLanguage
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = VfSurface,
+            border = BorderStroke(1.dp, VfBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Screen Translator",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Translate messages directly over WhatsApp, Instagram, Messenger, or Chrome — plus optional incoming notification previews.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VfTextSecondary
+                )
+
+                Text(
+                    text = "Reading Language (Default: Hindi)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("Hindi", "Hinglish", "Marathi", "English").forEach { lang ->
+                        val selected = settings.readingLanguage.equals(lang, true)
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                customReadingLang = ""
+                                prefs.setReadingLanguage(lang)
+                            },
+                            label = { Text(lang) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = VfAccentCyan.copy(alpha = 0.25f),
+                                selectedLabelColor = VfAccentCyan
+                            )
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = customReadingLang,
+                        onValueChange = { customReadingLang = it },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Or custom reading language") },
+                        placeholder = { Text("Gujarati, Tamil, Urdu…") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = VfPrimary,
+                            unfocusedBorderColor = VfBorder,
+                            focusedContainerColor = VfSurfaceElevated,
+                            unfocusedContainerColor = VfSurfaceElevated
+                        )
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            if (customReadingLang.isNotBlank()) {
+                                prefs.setReadingLanguage(customReadingLang.trim())
+                                onShowMessage("Reading language set to ${customReadingLang.trim()}")
+                            }
+                        },
+                        enabled = customReadingLang.isNotBlank(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Set")
+                    }
+                }
+
+                ToggleRow(
+                    title = "Enable Floating Translate Bubble",
+                    subtitle = "Shows a draggable 🌐 bubble over any app to read and translate visible messages.",
+                    checked = settings.screenTranslateBubbleEnabled,
+                    onCheckedChange = onToggleFloatingBubble
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onRequestOverlayPermission,
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (translatorStatus.overlayGranted) VfSuccess.copy(alpha = 0.6f) else VfBorder
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = if (translatorStatus.overlayGranted) "Overlay ✓" else "Grant Overlay",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (translatorStatus.overlayGranted) VfSuccess else VfAccentCyan
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenAccessibilitySettings,
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (translatorStatus.accessibilityGranted) VfSuccess.copy(alpha = 0.6f) else VfBorder
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = if (translatorStatus.accessibilityGranted) "Accessibility ✓" else "Accessibility",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (translatorStatus.accessibilityGranted) VfSuccess else VfAccentCyan
+                        )
+                    }
+                }
+
+                ToggleRow(
+                    title = "Auto-Translate Incoming Notifications",
+                    subtitle = "Optional previews for WhatsApp, WhatsApp Business, Instagram & Messenger.",
+                    checked = settings.notificationTranslateEnabled,
+                    onCheckedChange = { enable ->
+                        prefs.setNotificationTranslateEnabled(enable)
+                        if (enable && !translatorStatus.notificationListenerGranted) {
+                            onOpenNotificationListenerSettings()
+                        }
+                    }
+                )
+                OutlinedButton(
+                    onClick = onOpenNotificationListenerSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(
+                        1.dp,
+                        if (translatorStatus.notificationListenerGranted) VfSuccess.copy(alpha = 0.6f) else VfBorder
+                    ),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = if (translatorStatus.notificationListenerGranted) {
+                            "Notification Access Enabled ✓"
+                        } else {
+                            "Grant Notification Access"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (translatorStatus.notificationListenerGranted) VfSuccess else VfAccentCyan
                     )
                 }
             }

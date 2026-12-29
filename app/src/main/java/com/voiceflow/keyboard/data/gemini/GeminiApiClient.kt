@@ -152,6 +152,63 @@ class GeminiApiClient(
         MeetingNotesParser.parse(rawResponse)
     }
 
+    suspend fun translateText(
+        apiKey: String,
+        model: String,
+        sourceText: String,
+        targetLanguage: String,
+        tone: String = "Clean"
+    ): String = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            throw GeminiApiException("Gemini API key is missing. Add it in Settings.")
+        }
+        val cleanModel = model.trim()
+        if (cleanModel.isEmpty()) {
+            throw GeminiApiException("Gemini model ID is missing.")
+        }
+        val trimmedSource = sourceText.trim()
+        if (trimmedSource.isEmpty()) {
+            throw GeminiApiException("Nothing to translate.")
+        }
+
+        val systemInstruction = GeminiPromptBuilder.buildTextTranslateSystemInstruction(
+            targetLanguage = targetLanguage,
+            toneKey = tone
+        )
+        val userPrompt = GeminiPromptBuilder.buildTextTranslateUserPrompt(
+            sourceText = trimmedSource,
+            targetLanguage = targetLanguage
+        )
+
+        val payload = JSONObject().apply {
+            put(
+                "system_instruction",
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(JSONObject().put("text", systemInstruction))
+                )
+            )
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", userPrompt))
+                    )
+                )
+            )
+        }
+
+        val request = Request.Builder()
+            .url(generateContentUrl(cleanModel))
+            .header(HEADER_API_KEY, cleanKey)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        executeGenerateContent(request)
+    }
+
     suspend fun testApiKey(apiKey: String, model: String): GeminiKeyTestResult =
         withContext(Dispatchers.IO) {
             val cleanKey = apiKey.trim()

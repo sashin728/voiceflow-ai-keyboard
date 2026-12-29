@@ -4,6 +4,7 @@ import android.content.Context
 import com.voiceflow.keyboard.data.model.OutputModes
 import com.voiceflow.keyboard.data.model.OutputTone
 import com.voiceflow.keyboard.ime.KeyboardMode
+import com.voiceflow.keyboard.ime.UnicodeFontStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,14 +23,28 @@ data class AppSettingsSnapshot(
     val defaultWhisperBoost: Boolean = false,
     val activeWhisperBoost: Boolean = false,
     val defaultKeyboardView: KeyboardMode = KeyboardMode.VOICE,
-    val autoCorrectEnabled: Boolean = false
-)
+    val autoCorrectEnabled: Boolean = false,
+    val activeFontStyle: UnicodeFontStyle = UnicodeFontStyle.NORMAL,
+    val screenTranslateBubbleEnabled: Boolean = false,
+    val notificationTranslateEnabled: Boolean = false,
+    val readingLanguage: String = DEFAULT_READING_LANGUAGE
+) {
+    companion object {
+        const val DEFAULT_READING_LANGUAGE = "Hindi"
+    }
+}
 
 class AppPreferences(context: Context) {
 
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val secureKeyStore = SecureKeyStore(appContext)
+
+    @Volatile
+    private var cachedActiveLanguage: String? = null
+
+    @Volatile
+    private var cachedActiveTone: String? = null
 
     private val _settingsFlow = MutableStateFlow(readSnapshot())
     val settingsFlow: StateFlow<AppSettingsSnapshot> = _settingsFlow.asStateFlow()
@@ -60,10 +75,11 @@ class AppPreferences(context: Context) {
 
     fun setDefaultOutputLanguage(language: String) {
         val cleaned = language.trim().ifEmpty { OutputModes.DEFAULT_LANGUAGE }
+        cachedActiveLanguage = cleaned
         prefs.edit()
             .putString(KEY_DEFAULT_LANGUAGE, cleaned)
             .putString(KEY_ACTIVE_LANGUAGE, cleaned)
-            .apply()
+            .commit()
         if (!OutputModes.ALL_PRESETS.any { it.id.equals(cleaned, ignoreCase = true) }) {
             addRecentCustomLanguage(cleaned)
         } else {
@@ -76,22 +92,30 @@ class AppPreferences(context: Context) {
 
     fun setDefaultTone(tone: String) {
         val normalized = OutputTone.fromKey(tone).key
+        cachedActiveTone = normalized
         prefs.edit()
             .putString(KEY_DEFAULT_TONE, normalized)
             .putString(KEY_ACTIVE_TONE, normalized)
-            .apply()
+            .commit()
         refreshSnapshot()
     }
 
-    fun getActiveLanguage(): String =
-        prefs.getString(KEY_ACTIVE_LANGUAGE, getDefaultOutputLanguage())
+    fun getActiveLanguage(): String {
+        val mem = cachedActiveLanguage
+        if (!mem.isNullOrBlank()) return mem
+        val stored = prefs.getString(KEY_ACTIVE_LANGUAGE, getDefaultOutputLanguage())
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: getDefaultOutputLanguage()
+        cachedActiveLanguage = stored
+        return stored
+    }
 
     fun setActiveLanguage(language: String) {
         val cleaned = language.trim().ifEmpty { OutputModes.DEFAULT_LANGUAGE }
-        prefs.edit().putString(KEY_ACTIVE_LANGUAGE, cleaned).apply()
+        cachedActiveLanguage = cleaned
+        // Synchronous commit guarantees immediate language lock before FGS or Gemini calls start.
+        prefs.edit().putString(KEY_ACTIVE_LANGUAGE, cleaned).commit()
         if (!OutputModes.ALL_PRESETS.any { it.id.equals(cleaned, ignoreCase = true) }) {
             addRecentCustomLanguage(cleaned)
         } else {
@@ -99,12 +123,18 @@ class AppPreferences(context: Context) {
         }
     }
 
-    fun getActiveTone(): String =
-        OutputTone.fromKey(prefs.getString(KEY_ACTIVE_TONE, getDefaultTone())).key
+    fun getActiveTone(): String {
+        val mem = cachedActiveTone
+        if (!mem.isNullOrBlank()) return mem
+        val stored = OutputTone.fromKey(prefs.getString(KEY_ACTIVE_TONE, getDefaultTone())).key
+        cachedActiveTone = stored
+        return stored
+    }
 
     fun setActiveTone(tone: String) {
         val normalized = OutputTone.fromKey(tone).key
-        prefs.edit().putString(KEY_ACTIVE_TONE, normalized).apply()
+        cachedActiveTone = normalized
+        prefs.edit().putString(KEY_ACTIVE_TONE, normalized).commit()
         refreshSnapshot()
     }
 
@@ -162,7 +192,7 @@ class AppPreferences(context: Context) {
         prefs.getBoolean(KEY_ACTIVE_WHISPER_BOOST, isDefaultWhisperBoostEnabled())
 
     fun setActiveWhisperBoostEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_ACTIVE_WHISPER_BOOST, enabled).apply()
+        prefs.edit().putBoolean(KEY_ACTIVE_WHISPER_BOOST, enabled).commit()
         refreshSnapshot()
     }
 
@@ -183,7 +213,45 @@ class AppPreferences(context: Context) {
         refreshSnapshot()
     }
 
+    fun getActiveFontStyle(): UnicodeFontStyle =
+        UnicodeFontStyle.fromKey(prefs.getString(KEY_ACTIVE_FONT_STYLE, UnicodeFontStyle.NORMAL.key))
+
+    fun setActiveFontStyle(style: UnicodeFontStyle) {
+        prefs.edit().putString(KEY_ACTIVE_FONT_STYLE, style.key).commit()
+        refreshSnapshot()
+    }
+
+    fun isScreenTranslateBubbleEnabled(): Boolean =
+        prefs.getBoolean(KEY_SCREEN_TRANSLATE_BUBBLE, false)
+
+    fun setScreenTranslateBubbleEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SCREEN_TRANSLATE_BUBBLE, enabled).commit()
+        refreshSnapshot()
+    }
+
+    fun isNotificationTranslateEnabled(): Boolean =
+        prefs.getBoolean(KEY_NOTIFICATION_TRANSLATE, false)
+
+    fun setNotificationTranslateEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NOTIFICATION_TRANSLATE, enabled).commit()
+        refreshSnapshot()
+    }
+
+    fun getReadingLanguage(): String =
+        prefs.getString(KEY_READING_LANGUAGE, AppSettingsSnapshot.DEFAULT_READING_LANGUAGE)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: AppSettingsSnapshot.DEFAULT_READING_LANGUAGE
+
+    fun setReadingLanguage(language: String) {
+        val cleaned = language.trim().ifEmpty { AppSettingsSnapshot.DEFAULT_READING_LANGUAGE }
+        prefs.edit().putString(KEY_READING_LANGUAGE, cleaned).commit()
+        refreshSnapshot()
+    }
+
     fun refreshSnapshot() {
+        cachedActiveLanguage = null
+        cachedActiveTone = null
         _settingsFlow.value = readSnapshot()
     }
 
@@ -203,7 +271,11 @@ class AppPreferences(context: Context) {
             defaultWhisperBoost = isDefaultWhisperBoostEnabled(),
             activeWhisperBoost = isActiveWhisperBoostEnabled(),
             defaultKeyboardView = getDefaultKeyboardView(),
-            autoCorrectEnabled = isAutoCorrectEnabled()
+            autoCorrectEnabled = isAutoCorrectEnabled(),
+            activeFontStyle = getActiveFontStyle(),
+            screenTranslateBubbleEnabled = isScreenTranslateBubbleEnabled(),
+            notificationTranslateEnabled = isNotificationTranslateEnabled(),
+            readingLanguage = getReadingLanguage()
         )
     }
 
@@ -221,6 +293,10 @@ class AppPreferences(context: Context) {
         private const val KEY_ACTIVE_WHISPER_BOOST = "active_whisper_boost"
         private const val KEY_DEFAULT_KEYBOARD_VIEW = "default_keyboard_view"
         private const val KEY_AUTO_CORRECT = "auto_correct_enabled"
+        private const val KEY_ACTIVE_FONT_STYLE = "active_font_style"
+        private const val KEY_SCREEN_TRANSLATE_BUBBLE = "screen_translate_bubble_enabled"
+        private const val KEY_NOTIFICATION_TRANSLATE = "notification_translate_enabled"
+        private const val KEY_READING_LANGUAGE = "reading_language"
         private const val MAX_CUSTOM_LANGUAGES = 8
 
         @Volatile

@@ -30,4 +30,10 @@
     <string name="kb_space">VaaniFlow</string>
     <string name="kb_more">More</string>
     <string name="kb_retry_last">Retry</string>
+
+    <string name="accessibility_service_label">VaaniFlow Screen Translator</string>
+    <string name="accessibility_service_desc">Reads visible message text strictly on demand when you tap the VaaniFlow Floating Translate Bubble. Never logs or uploads screen content in the background.</string>
+    <string name="notif_listener_label">VaaniFlow Message Translator</string>
+    <string name="notif_channel_translation_name">Translated Messages</string>
+    <string name="notif_channel_translation_desc">Shows auto-translated previews of incoming WhatsApp, Instagram, and Messenger notifications.</string>
 </resources>

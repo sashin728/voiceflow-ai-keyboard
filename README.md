@@ -14,17 +14,23 @@ https://github.com/sashin728/voiceflow-ai-keyboard/releases/latest/download/Vaan
 - **Hands-Free Voice Keyboard (`InputMethodService`)**
   - Tap once to speak for 15–60+ minutes, tap Stop when done. Runs inside a dedicated microphone `ForegroundService` (`M4A / AAC`, 16 kHz, 32 kbps mono) so Android keeps recording even with the screen locked.
   - **Wispr-style smart cleanup:** Automatically removes filler words (*"um"*, *"uh"*, *"matlab"*, *"kya bolte hain"*, *"basically"*), stutters, false starts, repeated phrases, and mid-sentence self-corrections — outputting only the clean intended message.
-- **Hinglish Default + Any-to-Any Language**
+- **Hinglish Default + Strict Language/Script Lock**
   - Always **Auto-Detects** spoken Hindi, Marathi, English, or mixed code-switching.
   - Top bar chips: **`Hinglish` (default)**, `English`, `Casual Eng`, `Marathi`, `Hindi`, plus **`🌐 More`** for 16+ languages, custom typed languages, and tones (`Clean`, `Casual`, `Formal`, `Bullet Points`).
+  - Hard script locks ensure **Marathi** and **Hindi** output strictly in Devanagari script, **Hinglish** strictly in Roman/Latin script, and **English** / **Casual Eng** strictly in English.
 - **Whisper Mode Boost (Dheemi Aawaz)**
   - Toggle directly on the Voice keyboard, Meeting tab, or Settings. Uses `AudioRecord` + hardware `AutomaticGainControl` & `NoiseSuppressor` (when supported) + real-time software dynamic gain boost and soft limiter to capture soft/whispered speech cleanly.
-- **Gboard-Style Multi-Touch QWERTY & Calculator Numpad**
+- **Gboard-Style Multi-Touch QWERTY, `Type→Lang` & Unicode Fonts**
   - Clean `⌨️` button directly to the left of the center Mic switches seamlessly to a spacious **4-row QWERTY** layout (`q–p` with `1–0` top-right hints & long-press digits, single-tap Shift / double-tap Caps Lock, `?123` & `=\<` symbols/currency/emojis, hold-repeat Backspace, key-preview popup, dynamic Enter/Search/Send, and bottom `WindowInsets` safe-area padding).
   - **Multi-touch two-thumb engine** (`VaaniFlowKeyCanvasView`) flushes overlapping thumb presses immediately with full-bleed hitboxes so rapid typing never drops a keystroke.
-  - **1-Tap `Paste` button** in both Voice and Typing strips, plus a persistent **`Auto: OFF` / `Auto: ON` toggle** (defaults to **`OFF`** for 100% verbatim Hinglish/Marathi typing; **`ON`** adds sentence auto-cap, offline English typo fixes, and a 1-tap `Undo` chip).
+  - **`Type→Lang` Compose-to-Translate** (default `OFF`): Buffer Hinglish/Hindi/English right above the QWERTY keys with 1-tap target language chips, then press `→` or Enter to commit the translated result into any app.
+  - **`Aa` Stylish Unicode Fonts**: Apply `Normal`, `𝐁𝐨𝐥𝐝`, `𝐼𝑡𝑎𝑙𝑖𝑐`, `𝑩𝒐𝒍𝒅 𝑰𝒕𝒂𝒍𝒊𝒄`, `𝓢𝓬𝓻𝓲𝓹𝓽`, `𝔊𝔬𝔱𝔥𝔦𝔠`, `𝙼𝚘𝚗𝚘𝚜𝚙𝚊𝚌𝚎`, `Ⓒⓘⓡⓒⓛⓔⓓ`, `Sᴍᴀʟʟ Cᴀᴘs`, `𝕊𝕥𝕣𝕦𝕔𝕜`, or `Ｗｉｄｅ` directly to Latin text (while keeping Devanagari, emojis, and URLs untouched).
+  - **1-Tap `Paste` & `🌐 Tr` Clipboard Translate** buttons, plus a persistent **`Auto: OFF` / `Auto: ON` toggle** (defaults to **`OFF`** for 100% verbatim Hinglish/Marathi typing; **`ON`** adds sentence auto-cap, offline English typo fixes, and a 1-tap `Undo` chip).
   - **Big 3×4 Calculator Numpad** (with `+ - * /` left, `% _ ⌫ ↵` right, and `ABC` / `!?#` toggles) auto-opens for number/phone fields and is also available via `1234` in `?123`.
   - Choose your **Default Keyboard View** (`Voice (Mic)` or `QWERTY Keyboard`) in Settings.
+- **Screen Translator (Floating Bubble + Notification Auto-Translate)**
+  - Optional draggable edge-snapped **`🌐` Floating Translate Bubble** (uses Overlay + Accessibility permissions) that reads visible chat text on tap and shows a dark overlay card with `Hindi | Hinglish | Marathi | English`, `Copy`, and `Close`.
+  - Optional **Incoming Notification Auto-Translate** (`NotificationListenerService`) for WhatsApp, WhatsApp Business, Instagram, and Facebook Messenger into your chosen Reading Language (defaults to `Hindi`).
 - **Meeting Notes & Summary Mode**
   - Dedicated **Meeting** tab for 30–60+ minute recordings with Pause/Resume/Stop controls and live timer notification.
   - Automatically generates and saves a structured **Summary**, **Key Points**, **Action Items**, and expandable **Full Clean Transcript** in your chosen language — with inline audio playback, Copy, Share, Retry, and Re-generate in another language.

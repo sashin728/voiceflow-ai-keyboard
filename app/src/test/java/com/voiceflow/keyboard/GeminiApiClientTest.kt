@@ -232,4 +232,51 @@ class GeminiApiClientTest {
         assertFalse(requestJson.has("top_p"))
         assertFalse(requestJson.has("top_k"))
     }
+
+    @Test
+    fun translateTextSendsStrictLockWithoutDeprecatedSamplingParams() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"candidates":[{"content":{"parts":[{"text":"  तुम्ही आत्ता कुठे आहात?  "}]}}]}""")
+        )
+
+        val client = GeminiApiClient(
+            baseUrl = server.url("/").toString().trimEnd('/')
+        )
+        val translated = client.translateText(
+            apiKey = "test-translate-key",
+            model = "gemini-3.5-flash-lite",
+            sourceText = "aap abhi kahan ho",
+            targetLanguage = "Marathi",
+            tone = "Clean"
+        )
+        assertEquals("तुम्ही आत्ता कुठे आहात?", translated)
+
+        val recorded = server.takeRequest()
+        assertEquals("/v1beta/models/gemini-3.5-flash-lite:generateContent", recorded.path)
+        assertEquals("test-translate-key", recorded.getHeader("x-goog-api-key"))
+
+        val bodyJson = JSONObject(recorded.body.readUtf8())
+        assertFalse(bodyJson.has("generationConfig"))
+        assertFalse(bodyJson.has("temperature"))
+        assertFalse(bodyJson.has("top_p"))
+        assertFalse(bodyJson.has("top_k"))
+
+        val systemText = bodyJson
+            .getJSONObject("system_instruction")
+            .getJSONArray("parts")
+            .getJSONObject(0)
+            .getString("text")
+        assertTrue(systemText.contains("100% Marathi written strictly in Devanagari script"))
+        assertTrue(systemText.contains("NEVER output English words"))
+
+        val userText = bodyJson
+            .getJSONArray("contents")
+            .getJSONObject(0)
+            .getJSONArray("parts")
+            .getJSONObject(0)
+            .getString("text")
+        assertTrue(userText.contains("aap abhi kahan ho"))
+    }
 }

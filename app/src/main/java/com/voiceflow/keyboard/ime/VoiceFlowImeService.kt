@@ -33,6 +33,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.voiceflow.keyboard.R
 import com.voiceflow.keyboard.data.db.RecordingEntity
 import com.voiceflow.keyboard.data.db.VoiceFlowDatabase
+import com.voiceflow.keyboard.data.gemini.GeminiApiClient
 import com.voiceflow.keyboard.data.model.OutputModes
 import com.voiceflow.keyboard.data.model.OutputTone
 import com.voiceflow.keyboard.data.model.RecordingType
@@ -43,6 +44,7 @@ import com.voiceflow.keyboard.service.VoiceRecordingService
 import com.voiceflow.keyboard.service.VoiceUiState
 import com.voiceflow.keyboard.ui.CustomLanguageActivity
 import com.voiceflow.keyboard.ui.MainActivity
+import com.voiceflow.keyboard.util.ClipboardHelper
 import com.voiceflow.keyboard.util.FormatUtils
 import com.voiceflow.keyboard.util.PermissionHelper
 import kotlinx.coroutines.CoroutineScope
@@ -52,19 +54,25 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
 
     private lateinit var prefs: AppPreferences
     private lateinit var coordinator: TranscriptionCoordinator
+    private val geminiClient = GeminiApiClient()
     private val dao by lazy { VoiceFlowDatabase.getInstance(this).recordingDao() }
     private val keyboardState = KeyboardStateController()
+    private val typeTranslate = TypeTranslateController()
     private val clipboardManager by lazy {
         getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     }
 
     private var uiScope: CoroutineScope? = null
     private var observationJob: Job? = null
+    private val translateScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var typeTranslateJob: Job? = null
+    private var clipTranslateJob: Job? = null
 
     private var rootView: View? = null
     private var containerVoice: View? = null
@@ -72,10 +80,19 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
     private var keyCanvasView: VaaniFlowKeyCanvasView? = null
 
     private var modeChipContainer: LinearLayout? = null
+    private var typingLangChipContainer: LinearLayout? = null
     private var panelVoice: View? = null
     private var panelMore: View? = null
     private var moreToneContainer: LinearLayout? = null
     private var moreLanguagesContainer: LinearLayout? = null
+
+    private var voiceFontBar: View? = null
+    private var voiceFontContainer: LinearLayout? = null
+    private var typingFontBar: View? = null
+    private var typingFontContainer: LinearLayout? = null
+    private var btnVoiceFontToggle: TextView? = null
+    private var btnTypingFontToggle: TextView? = null
+
     private var btnWhisperBoost: View? = null
     private var ivWhisperIcon: ImageView? = null
     private var tvWhisperLabel: TextView? = null
@@ -88,6 +105,19 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
     private var ivTypingPaste: ImageView? = null
     private var tvTypingPaste: TextView? = null
     private var btnTypingUndo: TextView? = null
+
+    private var btnTypeTranslateToggle: TextView? = null
+    private var typeTranslateBar: View? = null
+    private var tvTypeTranslateBuffer: TextView? = null
+    private var pbTypeTranslate: ProgressBar? = null
+    private var btnTypeTranslateSend: View? = null
+
+    private var clipTranslateCard: View? = null
+    private var tvClipTrTitle: TextView? = null
+    private var tvClipTrBody: TextView? = null
+    private var btnClipTrCopy: TextView? = null
+    private var lastClipTranslation: String = ""
+
     private var btnLeftKeyboard: View? = null
     private var tvTimer: TextView? = null
     private var tvStatus: TextView? = null
@@ -98,6 +128,7 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
     private var btnRetryLast: ImageButton? = null
 
     private var isMorePanelOpen = false
+    private var isFontBarOpen = false
     private var latestRetryable: RecordingEntity? = null
     private var pendingUndo: AutoCorrectionResult? = null
 
@@ -137,8 +168,6 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         val root = layoutInflater.inflate(R.layout.keyboard_voiceflow, null)
         rootView = root
 
-        // Apply bottom system navigation bar inset so Android's hide-keyboard arrow (v)
-        // and IME switcher never overlap ?123 or the bottom row.
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             view.setPadding(0, 0, 0, navBars.bottom)
@@ -152,10 +181,19 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         }
 
         modeChipContainer = root.findViewById(R.id.mode_chip_container)
+        typingLangChipContainer = root.findViewById(R.id.typing_lang_chip_container)
         panelVoice = root.findViewById(R.id.panel_voice)
         panelMore = root.findViewById(R.id.panel_more)
         moreToneContainer = root.findViewById(R.id.more_tone_container)
         moreLanguagesContainer = root.findViewById(R.id.more_languages_container)
+
+        voiceFontBar = root.findViewById(R.id.voice_font_bar)
+        voiceFontContainer = root.findViewById(R.id.voice_font_container)
+        typingFontBar = root.findViewById(R.id.typing_font_bar)
+        typingFontContainer = root.findViewById(R.id.typing_font_container)
+        btnVoiceFontToggle = root.findViewById(R.id.btn_voice_font_toggle)
+        btnTypingFontToggle = root.findViewById(R.id.btn_typing_font_toggle)
+
         btnWhisperBoost = root.findViewById(R.id.btn_whisper_boost)
         ivWhisperIcon = root.findViewById(R.id.iv_whisper_icon)
         tvWhisperLabel = root.findViewById(R.id.tv_whisper_label)
@@ -168,6 +206,18 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         ivTypingPaste = root.findViewById(R.id.iv_typing_paste)
         tvTypingPaste = root.findViewById(R.id.tv_typing_paste)
         btnTypingUndo = root.findViewById(R.id.btn_typing_undo)
+
+        btnTypeTranslateToggle = root.findViewById(R.id.btn_type_translate_toggle)
+        typeTranslateBar = root.findViewById(R.id.type_translate_bar)
+        tvTypeTranslateBuffer = root.findViewById(R.id.tv_type_translate_buffer)
+        pbTypeTranslate = root.findViewById(R.id.pb_type_translate)
+        btnTypeTranslateSend = root.findViewById(R.id.btn_type_translate_send)
+
+        clipTranslateCard = root.findViewById(R.id.clip_translate_card)
+        tvClipTrTitle = root.findViewById(R.id.tv_clip_tr_title)
+        tvClipTrBody = root.findViewById(R.id.tv_clip_tr_body)
+        btnClipTrCopy = root.findViewById(R.id.btn_clip_tr_copy)
+
         btnLeftKeyboard = root.findViewById(R.id.btn_left_keyboard)
         tvTimer = root.findViewById(R.id.tv_timer)
         tvStatus = root.findViewById(R.id.tv_status)
@@ -199,6 +249,52 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         btnTypingPaste?.setOnClickListener { handlePasteTap(it) }
         btnTypingUndo?.setOnClickListener { handleUndoAutoCorrection(it) }
 
+        btnVoiceFontToggle?.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            toggleFontBar()
+        }
+        btnTypingFontToggle?.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            toggleFontBar()
+        }
+
+        btnTypeTranslateToggle?.setOnClickListener { handleTypeTranslateToggle(it) }
+        root.findViewById<View>(R.id.btn_type_translate_clear).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            typeTranslate.clear()
+            renderTypeTranslateBar()
+        }
+        btnTypeTranslateSend?.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            submitTypeTranslate()
+        }
+
+        root.findViewById<View>(R.id.btn_voice_translate_clip).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            switchKeyboardMode(KeyboardMode.TYPING)
+            translateClipboardInline()
+        }
+        root.findViewById<View>(R.id.btn_typing_translate_clip).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            translateClipboardInline()
+        }
+        btnClipTrCopy?.setOnClickListener {
+            if (lastClipTranslation.isNotBlank()) {
+                ClipboardHelper.copyText(this, lastClipTranslation, "VaaniFlow Translation")
+                btnClipTrCopy?.text = "Copied!"
+            }
+        }
+        root.findViewById<View>(R.id.btn_clip_tr_insert).setOnClickListener {
+            if (lastClipTranslation.isNotBlank()) {
+                val styled = UnicodeFontTransformer.transform(lastClipTranslation, prefs.getActiveFontStyle())
+                currentInputConnection?.commitText(styled, 1)
+                hideClipTranslateCard()
+            }
+        }
+        root.findViewById<View>(R.id.btn_clip_tr_close).setOnClickListener {
+            hideClipTranslateCard()
+        }
+
         root.findViewById<View>(R.id.btn_more_done).setOnClickListener { toggleMorePanel(false) }
         root.findViewById<View>(R.id.btn_more_custom).setOnClickListener { openCustomLanguageSheet() }
 
@@ -206,15 +302,11 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         btnCancel?.setOnClickListener { VoiceRecordingService.cancel(this) }
         tvStatus?.setOnClickListener { handleStatusTap() }
 
-        root.findViewById<View>(R.id.btn_switch_keyboard).setOnClickListener {
-            showImePicker()
-        }
+        root.findViewById<View>(R.id.btn_switch_keyboard).setOnClickListener { showImePicker() }
         root.findViewById<View>(R.id.btn_history).setOnClickListener {
             openCompanionTab(MainActivity.TAB_HISTORY)
         }
-        btnRetryLast?.setOnClickListener {
-            retryLatestFailedOrPending()
-        }
+        btnRetryLast?.setOnClickListener { retryLatestFailedOrPending() }
 
         root.findViewById<View>(R.id.btn_space).setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -229,8 +321,10 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         applyStartupModeForEditor(currentInputEditorInfo)
         renderModeChips()
         renderMorePanelContent()
+        renderFontBars()
         renderWhisperBoostPill()
         renderAutoCorrectPills()
+        renderTypeTranslateBar()
         renderPasteButtons()
         renderVoiceState(VoiceFlowController.uiState.value)
         syncKeyCanvas()
@@ -248,14 +342,20 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         } catch (_: Exception) {
         }
         clearUndoChip()
+        hideClipTranslateCard()
         if (!restarting) {
+            typeTranslate.setEnabled(false)
+            typeTranslate.clear()
             applyStartupModeForEditor(info)
         } else if (isNumericEditor(info)) {
             keyboardState.switchToTyping()
             keyboardState.setPage(KeyPage.NUMPAD)
         }
         toggleMorePanel(false)
+        renderModeChips()
+        renderFontBars()
         renderAutoCorrectPills()
+        renderTypeTranslateBar()
         renderPasteButtons()
         applyKeyboardModeVisibility()
         syncKeyCanvas()
@@ -285,6 +385,9 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
 
     override fun onDestroy() {
         keyCanvasView?.releasePopups()
+        typeTranslateJob?.cancel()
+        clipTranslateJob?.cancel()
+        translateScope.cancel()
         mainHandler.removeCallbacks(backspaceRepeatRunnable)
         mainHandler.removeCallbacks(clearUndoRunnable)
         mainHandler.removeCallbacks(restoreVoiceStatusRunnable)
@@ -308,7 +411,6 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
     private fun applyStartupModeForEditor(info: EditorInfo?) {
         keyboardState.resetToDefaultVoice()
         if (isNumericEditor(info)) {
-            // Automatically open the big Calculator Numpad for numeric/phone fields.
             keyboardState.switchToTyping()
             keyboardState.setPage(KeyPage.NUMPAD)
             return
@@ -336,7 +438,7 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
             } else if (isNumericEditor(currentInputEditorInfo)) {
                 keyboardState.setPage(KeyPage.NUMPAD)
             }
-            if (keyboardState.keyPage == KeyPage.LETTERS && prefs.isAutoCorrectEnabled()) {
+            if (keyboardState.keyPage == KeyPage.LETTERS && prefs.isAutoCorrectEnabled() && !typeTranslate.isEnabled) {
                 val before = currentInputConnection?.getTextBeforeCursor(16, 0)
                 if (AutoCorrectEngine.shouldAutoCapitalize(before)) {
                     keyboardState.applyAutoCapIfLowercase()
@@ -346,6 +448,7 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         } else {
             keyboardState.switchToVoice()
         }
+        renderFontBars()
         applyKeyboardModeVisibility()
     }
 
@@ -370,27 +473,235 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         )
     }
 
+    // ==================== Language Lock (Shared Across Voice & QWERTY) ====================
+
+    private fun lockActiveLanguage(language: String) {
+        prefs.setActiveLanguage(language)
+        renderModeChips()
+        renderTypeTranslateBar()
+        renderVoiceState(VoiceFlowController.uiState.value)
+    }
+
+    // ==================== Aa Stylish Unicode Fonts ====================
+
+    private fun toggleFontBar() {
+        isFontBarOpen = !isFontBarOpen
+        renderFontBars()
+    }
+
+    private fun renderFontBars() {
+        val activeFont = prefs.getActiveFontStyle()
+        val isStyled = activeFont != UnicodeFontStyle.NORMAL
+
+        val toggleBg = if (isStyled || isFontBarOpen) R.drawable.bg_paste_ready else R.drawable.bg_whisper_off
+        val toggleColor = ContextCompat.getColor(
+            this,
+            if (isStyled) R.color.vf_accent_cyan else R.color.vf_text_primary
+        )
+        btnVoiceFontToggle?.apply {
+            text = if (isStyled) "Aa •" else "Aa"
+            setBackgroundResource(toggleBg)
+            setTextColor(toggleColor)
+        }
+        btnTypingFontToggle?.apply {
+            text = if (isStyled) "Aa •" else "Aa"
+            setBackgroundResource(toggleBg)
+            setTextColor(toggleColor)
+        }
+
+        val showVoiceFonts = isFontBarOpen && keyboardState.mode == KeyboardMode.VOICE
+        val showTypingFonts = isFontBarOpen && keyboardState.mode == KeyboardMode.TYPING
+        voiceFontBar?.visibility = if (showVoiceFonts) View.VISIBLE else View.GONE
+        typingFontBar?.visibility = if (showTypingFonts) View.VISIBLE else View.GONE
+
+        populateFontContainer(voiceFontContainer, activeFont)
+        populateFontContainer(typingFontContainer, activeFont)
+    }
+
+    private fun populateFontContainer(container: LinearLayout?, activeFont: UnicodeFontStyle) {
+        if (container == null) return
+        container.removeAllViews()
+        UnicodeFontStyle.entries.forEach { style ->
+            val selected = style == activeFont
+            val chip = TextView(this).apply {
+                text = style.previewLabel
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (selected) Color.WHITE else ContextCompat.getColor(context, R.color.vf_text_primary))
+                setBackgroundResource(if (selected) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected)
+                setPadding(dp(11), dp(4), dp(11), dp(4))
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    dp(26)
+                ).apply { marginEnd = dp(5) }
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    prefs.setActiveFontStyle(style)
+                    renderFontBars()
+                }
+            }
+            container.addView(chip)
+        }
+    }
+
+    // ==================== Type→Lang Mode (QWERTY) ====================
+
+    private fun handleTypeTranslateToggle(anchor: View) {
+        anchor.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        val enabled = typeTranslate.toggle()
+        clearUndoChip()
+        if (!enabled) {
+            typeTranslate.clear()
+        }
+        renderTypeTranslateBar()
+    }
+
+    private fun renderTypeTranslateBar() {
+        val enabled = typeTranslate.isEnabled
+        val targetLang = prefs.getActiveLanguage()
+        btnTypeTranslateToggle?.apply {
+            text = if (enabled) "Type→$targetLang" else "Type→Lang"
+            setBackgroundResource(if (enabled) R.drawable.bg_paste_ready else R.drawable.bg_whisper_off)
+            setTextColor(
+                ContextCompat.getColor(
+                    context,
+                    if (enabled) R.color.vf_accent_cyan else R.color.vf_text_secondary
+                )
+            )
+        }
+
+        typeTranslateBar?.visibility = if (enabled) View.VISIBLE else View.GONE
+        tvTypeTranslateBuffer?.hint = "Type here → $targetLang"
+        tvTypeTranslateBuffer?.text = typeTranslate.bufferText
+
+        val busy = typeTranslate.isTranslating
+        pbTypeTranslate?.visibility = if (busy) View.VISIBLE else View.GONE
+        btnTypeTranslateSend?.visibility = if (busy) View.GONE else View.VISIBLE
+    }
+
+    private fun submitTypeTranslate() {
+        val textToTranslate = typeTranslate.beginTranslation() ?: return
+        val apiKey = prefs.getApiKey()
+        if (apiKey.isBlank()) {
+            typeTranslate.completeTranslationFailure()
+            renderTypeTranslateBar()
+            showEphemeralFeedback("Add Gemini API key in Settings")
+            return
+        }
+
+        val targetLang = prefs.getActiveLanguage()
+        val tone = prefs.getActiveTone()
+        val model = prefs.getSelectedModel()
+        val fontStyle = prefs.getActiveFontStyle()
+        renderTypeTranslateBar()
+
+        typeTranslateJob?.cancel()
+        typeTranslateJob = translateScope.launch {
+            try {
+                val translated = withContext(Dispatchers.IO) {
+                    geminiClient.translateText(
+                        apiKey = apiKey,
+                        model = model,
+                        sourceText = textToTranslate,
+                        targetLanguage = targetLang,
+                        tone = tone
+                    )
+                }
+                val finalOutput = UnicodeFontTransformer.transform(translated.trim(), fontStyle)
+                if (finalOutput.isNotBlank()) {
+                    currentInputConnection?.commitText(finalOutput, 1)
+                }
+                typeTranslate.completeTranslationSuccess()
+                renderTypeTranslateBar()
+            } catch (e: Exception) {
+                typeTranslate.completeTranslationFailure()
+                renderTypeTranslateBar()
+                showEphemeralFeedback((e.message ?: "Translate failed").take(38))
+            }
+        }
+    }
+
+    // ==================== 1-Tap Clipboard Translate (🌐 Tr) ====================
+
+    private fun translateClipboardInline() {
+        val clipText = readClipboardText()
+        if (clipText.isNullOrBlank()) {
+            showEphemeralFeedback("Clipboard empty")
+            return
+        }
+        val apiKey = prefs.getApiKey()
+        if (apiKey.isBlank()) {
+            showEphemeralFeedback("Add Gemini API key in Settings")
+            return
+        }
+
+        val targetLang = prefs.getReadingLanguage()
+        clipTranslateCard?.visibility = View.VISIBLE
+        tvClipTrTitle?.text = "Clipboard → $targetLang"
+        tvClipTrBody?.text = "Translating…"
+        btnClipTrCopy?.text = "Copy"
+        lastClipTranslation = ""
+
+        clipTranslateJob?.cancel()
+        clipTranslateJob = translateScope.launch {
+            try {
+                val translated = withContext(Dispatchers.IO) {
+                    geminiClient.translateText(
+                        apiKey = apiKey,
+                        model = prefs.getSelectedModel(),
+                        sourceText = clipText,
+                        targetLanguage = targetLang
+                    )
+                }
+                lastClipTranslation = translated.trim()
+                tvClipTrBody?.text = lastClipTranslation.ifBlank { "(Empty translation)" }
+            } catch (e: Exception) {
+                tvClipTrBody?.text = e.message ?: "Translation failed."
+            }
+        }
+    }
+
+    private fun hideClipTranslateCard() {
+        clipTranslateJob?.cancel()
+        clipTranslateCard?.visibility = View.GONE
+    }
+
     // ==================== VaaniFlowKeyListener (Multi-Touch Canvas) ====================
 
     override fun onCommitChar(rawKey: String, fromLongPress: Boolean) {
-        val ic = currentInputConnection ?: return
         clearUndoChip()
-        // When Auto: OFF (default), commit the exact character verbatim with zero modifications.
         val literal = if (fromLongPress) rawKey else keyboardState.resolveAndConsumeKeyText(rawKey)
-        ic.commitText(literal, 1)
-
-        if (prefs.isAutoCorrectEnabled() && keyboardState.keyPage == KeyPage.LETTERS) {
-            if (literal == "." || literal == "?" || literal == "!") {
-                // Next Space or Enter will trigger sentence capitalization.
-            }
+        if (typeTranslate.isEnabled) {
+            // Buffer raw text so Gemini receives clean plain input before applying Unicode fonts on commit.
+            typeTranslate.append(literal)
+            renderTypeTranslateBar()
+        } else {
+            val styled = UnicodeFontTransformer.transform(literal, prefs.getActiveFontStyle())
+            currentInputConnection?.commitText(styled, 1)
         }
         syncKeyCanvas()
     }
 
     override fun onSpace() {
+        if (typeTranslate.isEnabled) {
+            if (prefs.isAutoCorrectEnabled()) {
+                val correction = AutoCorrectEngine.findCorrection(typeTranslate.bufferText, " ")
+                if (correction != null) {
+                    typeTranslate.replaceTrailingWord(correction.originalWord.length, "${correction.correctedWord} ")
+                    renderTypeTranslateBar()
+                    return
+                }
+            }
+            typeTranslate.append(" ")
+            renderTypeTranslateBar()
+            return
+        }
+
         val ic = currentInputConnection ?: return
         if (!prefs.isAutoCorrectEnabled()) {
-            // Strictly verbatim space when Auto: OFF.
             ic.commitText(" ", 1)
             return
         }
@@ -398,8 +709,13 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         val before = ic.getTextBeforeCursor(40, 0)
         val correction = AutoCorrectEngine.findCorrection(before, " ")
         if (correction != null) {
-            ic.deleteSurroundingText(correction.originalWord.length, 0)
-            ic.commitText("${correction.correctedWord} ", 1)
+            val fontStyle = prefs.getActiveFontStyle()
+            val styledCorrected = UnicodeFontTransformer.transform(correction.correctedWord, fontStyle)
+            ic.deleteSurroundingText(
+                UnicodeFontTransformer.transform(correction.originalWord, fontStyle).length,
+                0
+            )
+            ic.commitText("$styledCorrected ", 1)
             showUndoChip(correction)
         } else {
             clearUndoChip()
@@ -415,6 +731,10 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
 
     override fun onEnter() {
         clearUndoChip()
+        if (typeTranslate.isEnabled) {
+            submitTypeTranslate()
+            return
+        }
         performEnterAction()
         if (prefs.isAutoCorrectEnabled() && keyboardState.keyPage == KeyPage.LETTERS) {
             keyboardState.applyAutoCapIfLowercase()
@@ -424,6 +744,11 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
 
     override fun onBackspace() {
         clearUndoChip()
+        if (typeTranslate.isEnabled) {
+            typeTranslate.backspace()
+            renderTypeTranslateBar()
+            return
+        }
         performBackspace()
     }
 
@@ -449,6 +774,19 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
             desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
     }
 
+    private fun readClipboardText(): String? {
+        return try {
+            val clip = clipboardManager?.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0).coerceToText(this)?.toString()
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun renderPasteButtons() {
         val hasText = hasClipboardPlainText()
         val bgRes = if (hasText) R.drawable.bg_paste_ready else R.drawable.bg_whisper_off
@@ -468,23 +806,18 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
 
     private fun handlePasteTap(anchor: View) {
         anchor.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        val clipText = try {
-            val clip = clipboardManager?.primaryClip
-            if (clip != null && clip.itemCount > 0) {
-                clip.getItemAt(0).coerceToText(this)?.toString()
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            null
-        }
-
+        val clipText = readClipboardText()
         if (clipText.isNullOrEmpty()) {
             showEphemeralFeedback("Clipboard empty")
             return
         }
         clearUndoChip()
-        currentInputConnection?.commitText(clipText, 1)
+        if (typeTranslate.isEnabled) {
+            typeTranslate.append(clipText)
+            renderTypeTranslateBar()
+        } else {
+            currentInputConnection?.commitText(clipText, 1)
+        }
     }
 
     private fun showEphemeralFeedback(message: String) {
@@ -495,12 +828,12 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
                 visibility = View.VISIBLE
             }
             mainHandler.removeCallbacks(clearUndoRunnable)
-            mainHandler.postDelayed(clearUndoRunnable, 2000L)
+            mainHandler.postDelayed(clearUndoRunnable, 2200L)
         } else {
             tvStatus?.text = message
             tvStatus?.setTextColor(ContextCompat.getColor(this, R.color.vf_warning))
             mainHandler.removeCallbacks(restoreVoiceStatusRunnable)
-            mainHandler.postDelayed(restoreVoiceStatusRunnable, 2000L)
+            mainHandler.postDelayed(restoreVoiceStatusRunnable, 2200L)
         }
     }
 
@@ -509,15 +842,12 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         val next = !prefs.isAutoCorrectEnabled()
         prefs.setAutoCorrectEnabled(next)
         clearUndoChip()
-        if (next && keyboardState.mode == KeyboardMode.TYPING && keyboardState.keyPage == KeyPage.LETTERS) {
+        if (next && keyboardState.mode == KeyboardMode.TYPING && keyboardState.keyPage == KeyPage.LETTERS && !typeTranslate.isEnabled) {
             val before = currentInputConnection?.getTextBeforeCursor(16, 0)
             if (AutoCorrectEngine.shouldAutoCapitalize(before)) {
                 keyboardState.applyAutoCapIfLowercase()
                 syncKeyCanvas()
             }
-        } else if (!next && keyboardState.shiftState == ShiftState.SHIFT_ONCE) {
-            // Keep manual control clean when switching Auto: OFF.
-            syncKeyCanvas()
         }
         renderAutoCorrectPills()
     }
@@ -557,7 +887,7 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
     private fun clearUndoChip() {
         pendingUndo = null
         mainHandler.removeCallbacks(clearUndoRunnable)
-        btnTypingUndo?.visibility = View.INVISIBLE
+        btnTypingUndo?.visibility = View.GONE
     }
 
     private fun handleUndoAutoCorrection(anchor: View) {
@@ -565,14 +895,17 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         anchor.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         val ic = currentInputConnection
         if (ic != null) {
-            val deleteCount = undo.correctedWord.length + undo.trailingDelimiter.length
-            ic.deleteSurroundingText(deleteCount, 0)
-            ic.commitText("${undo.originalWord}${undo.trailingDelimiter}", 1)
+            val fontStyle = prefs.getActiveFontStyle()
+            val styledCorrected = UnicodeFontTransformer.transform(undo.correctedWord, fontStyle)
+            val styledOriginal = UnicodeFontTransformer.transform(undo.originalWord, fontStyle)
+            ic.deleteSurroundingText(styledCorrected.length + undo.trailingDelimiter.length, 0)
+            ic.commitText("$styledOriginal${undo.trailingDelimiter}", 1)
         }
         clearUndoChip()
     }
 
     private fun resolveEnterActionIcon(): Int {
+        if (typeTranslate.isEnabled) return R.drawable.ic_kb_send
         val info = currentInputEditorInfo ?: return R.drawable.ic_kb_enter
         val noEnterAction = (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
         if (noEnterAction) return R.drawable.ic_kb_enter
@@ -652,8 +985,10 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
                 prefs.settingsFlow.collectLatest {
                     renderModeChips()
                     renderMorePanelContent()
+                    renderFontBars()
                     renderWhisperBoostPill()
                     renderAutoCorrectPills()
+                    renderTypeTranslateBar()
                 }
             }
             launch {
@@ -699,10 +1034,12 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
                     return
                 }
                 toggleMorePanel(false)
+                val lockedLanguage = prefs.getActiveLanguage()
+                val lockedTone = prefs.getActiveTone()
                 VoiceRecordingService.start(
                     context = this,
-                    language = prefs.getActiveLanguage(),
-                    tone = prefs.getActiveTone(),
+                    language = lockedLanguage,
+                    tone = lockedTone,
                     whisperBoost = prefs.isActiveWhisperBoostEnabled(),
                     entryType = RecordingType.DICTATION
                 )
@@ -775,7 +1112,7 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
                 tvStatus?.text = when {
                     !PermissionHelper.hasRecordAudioPermission(this) -> getString(R.string.kb_status_no_mic)
                     prefs.getApiKey().isBlank() -> getString(R.string.kb_status_no_key)
-                    else -> "Auto-Detect • $lang • $tone"
+                    else -> "Locked: $lang • $tone • Auto-Detect"
                 }
                 tvStatus?.setTextColor(
                     ContextCompat.getColor(
@@ -811,7 +1148,7 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
                 } else {
                     btnLeftKeyboard?.visibility = View.GONE
                     btnCancel?.visibility = View.VISIBLE
-                    tvStatus?.text = "${getString(R.string.kb_status_recording)}  Tap stop when done"
+                    tvStatus?.text = "Recording → ${state.targetLanguage} (${state.tone})"
                 }
                 tvTimer?.text = FormatUtils.formatDuration(state.elapsedMs)
                 tvTimer?.setTextColor(ContextCompat.getColor(this, R.color.vf_recording_red))
@@ -830,7 +1167,7 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
                 btnCancel?.visibility = View.GONE
                 btnLeftKeyboard?.visibility = View.VISIBLE
                 tvTimer?.setTextColor(ContextCompat.getColor(this, R.color.vf_accent_cyan))
-                tvStatus?.text = "${getString(R.string.kb_status_converting)} (${state.targetLanguage})"
+                tvStatus?.text = "${getString(R.string.kb_status_converting)} → ${state.targetLanguage}"
                 tvStatus?.setTextColor(ContextCompat.getColor(this, R.color.vf_accent_cyan))
             }
 
@@ -897,30 +1234,51 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
     }
 
     private fun renderModeChips() {
-        val container = modeChipContainer ?: return
-        container.removeAllViews()
-
         val activeLang = prefs.getActiveLanguage()
         val moreIsSelected = !OutputModes.isPrimaryChip(activeLang)
-
-        OutputModes.PRIMARY_CHIPS.forEach { option ->
-            val selected = option.id.equals(activeLang, ignoreCase = true)
-            val chip = createChipView(option.chipLabel, selected) {
-                prefs.setActiveLanguage(option.id)
-                toggleMorePanel(false)
-            }
-            container.addView(chip)
-        }
-
         val moreLabel = if (moreIsSelected) {
             "🌐 ${OutputModes.displayChipLabel(activeLang)}"
         } else {
             "🌐 ${getString(R.string.kb_more)}"
         }
-        val moreChip = createChipView(moreLabel, moreIsSelected) {
-            toggleMorePanel(!isMorePanelOpen)
+
+        // Voice Mode chips
+        modeChipContainer?.let { container ->
+            container.removeAllViews()
+            OutputModes.PRIMARY_CHIPS.forEach { option ->
+                val selected = option.id.equals(activeLang, ignoreCase = true)
+                container.addView(
+                    createChipView(option.chipLabel, selected, heightDp = 34, textSizeSp = 12.5f) {
+                        lockActiveLanguage(option.id)
+                        toggleMorePanel(false)
+                    }
+                )
+            }
+            container.addView(
+                createChipView(moreLabel, moreIsSelected, heightDp = 34, textSizeSp = 12.5f) {
+                    toggleMorePanel(!isMorePanelOpen)
+                }
+            )
         }
-        container.addView(moreChip)
+
+        // QWERTY Mode chips (compact 1-tap target language lock)
+        typingLangChipContainer?.let { container ->
+            container.removeAllViews()
+            OutputModes.PRIMARY_CHIPS.forEach { option ->
+                val selected = option.id.equals(activeLang, ignoreCase = true)
+                container.addView(
+                    createChipView(option.chipLabel, selected, heightDp = 24, textSizeSp = 10.5f) {
+                        lockActiveLanguage(option.id)
+                    }
+                )
+            }
+            container.addView(
+                createChipView(moreLabel, moreIsSelected, heightDp = 24, textSizeSp = 10.5f) {
+                    switchKeyboardMode(KeyboardMode.VOICE)
+                    toggleMorePanel(true)
+                }
+            )
+        }
     }
 
     private fun renderMorePanelContent() {
@@ -932,10 +1290,12 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         val activeTone = prefs.getActiveTone()
         OutputTone.entries.forEach { tone ->
             val selected = tone.key.equals(activeTone, ignoreCase = true)
-            val chip = createCompactPill(tone.label, selected) {
-                prefs.setActiveTone(tone.key)
-            }
-            toneRow.addView(chip)
+            toneRow.addView(
+                createCompactPill(tone.label, selected) {
+                    prefs.setActiveTone(tone.key)
+                    renderVoiceState(VoiceFlowController.uiState.value)
+                }
+            )
         }
 
         val activeLang = prefs.getActiveLanguage()
@@ -957,7 +1317,7 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
             rowItems.forEach { lang ->
                 val selected = lang.equals(activeLang, ignoreCase = true)
                 val pill = createCompactPill(lang, selected) {
-                    prefs.setActiveLanguage(lang)
+                    lockActiveLanguage(lang)
                     toggleMorePanel(false)
                 }.apply {
                     layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
@@ -989,20 +1349,30 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
         panelMore?.visibility = if (show) View.VISIBLE else View.GONE
         panelVoice?.visibility = if (show) View.INVISIBLE else View.VISIBLE
         if (show) {
+            isFontBarOpen = false
+            voiceFontBar?.visibility = View.GONE
             renderMorePanelContent()
         }
     }
 
-    private fun createChipView(text: String, selected: Boolean, onClick: () -> Unit): TextView {
+    private fun createChipView(
+        text: String,
+        selected: Boolean,
+        heightDp: Int,
+        textSizeSp: Float,
+        onClick: () -> Unit
+    ): TextView {
         return TextView(this).apply {
             this.text = text
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
             setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
             setTextColor(
                 if (selected) Color.WHITE else ContextCompat.getColor(context, R.color.vf_text_primary)
             )
             setBackgroundResource(if (selected) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected)
-            setPadding(dp(14), dp(7), dp(14), dp(7))
+            val padX = if (heightDp >= 30) 14 else 10
+            val padY = if (heightDp >= 30) 6 else 2
+            setPadding(dp(padX), dp(padY), dp(padX), dp(padY))
             gravity = Gravity.CENTER
             isClickable = true
             isFocusable = true
@@ -1010,11 +1380,14 @@ class VoiceFlowImeService : InputMethodService(), VaaniFlowKeyListener {
             ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(34)
+                dp(heightDp)
             ).apply {
-                marginEnd = dp(6)
+                marginEnd = dp(5)
             }
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                onClick()
+            }
         }
     }
 

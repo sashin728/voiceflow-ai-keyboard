@@ -11,7 +11,7 @@ class GeminiPromptBuilderTest {
     @Test
     fun hinglishPromptEnforcesRomanScriptAndFillerRemoval() {
         val prompt = GeminiPromptBuilder.buildSystemInstruction("Hinglish", "Clean")
-        assertTrue(prompt.contains("Roman (Latin) alphabet"))
+        assertTrue(prompt.contains("Roman/Latin alphabet"))
         assertTrue(prompt.contains("NEVER use Devanagari"))
         assertTrue(prompt.contains("matlab"))
         assertTrue(prompt.contains("ONLY the final cleaned text"))
@@ -28,8 +28,41 @@ class GeminiPromptBuilderTest {
     fun marathiAndHindiEnforceDevanagari() {
         val marathi = GeminiPromptBuilder.buildSystemInstruction("Marathi", "Formal")
         val hindi = GeminiPromptBuilder.buildSystemInstruction("Hindi", "Casual")
-        assertTrue(marathi.contains("Devanagari"))
-        assertTrue(hindi.contains("Devanagari"))
+        assertTrue(marathi.contains("100% Marathi written strictly in Devanagari script"))
+        assertTrue(marathi.contains("NEVER output English words"))
+        assertTrue(marathi.contains("NEVER output Romanized/Latin script"))
+        assertTrue(hindi.contains("100% Hindi written strictly in Devanagari script"))
+        assertTrue(hindi.contains("NEVER output English words"))
+        assertTrue(hindi.contains("NEVER output Romanized/Latin script"))
+    }
+
+    @Test
+    fun englishAndCustomLanguagesApplyStrictScriptLock() {
+        val english = GeminiPromptBuilder.strictLanguageDirective("English")
+        assertTrue(english.contains("100% clean, grammatically correct standard English"))
+        assertTrue(english.contains("NEVER output Hindi, Marathi, Hinglish words, or Devanagari script"))
+
+        val casual = GeminiPromptBuilder.strictLanguageDirective("Casual Eng")
+        assertTrue(casual.contains("100% natural, friendly, WhatsApp/chat-style casual English"))
+        assertTrue(casual.contains("NEVER output Hindi, Marathi, Hinglish words, or Devanagari script"))
+
+        val custom = GeminiPromptBuilder.strictLanguageDirective("Gujarati")
+        assertTrue(custom.contains("HARD LANGUAGE & SCRIPT LOCK — GUJARATI"))
+        assertTrue(custom.contains("standard native script"))
+        assertTrue(custom.contains("NEVER fall back to English or Romanized text"))
+    }
+
+    @Test
+    fun textTranslatePromptsIncludeLockedLanguageAndSourceText() {
+        val sys = GeminiPromptBuilder.buildTextTranslateSystemInstruction("Marathi", "Clean")
+        assertTrue(sys.contains("LOCKED TARGET LANGUAGE: Marathi"))
+        assertTrue(sys.contains("100% Marathi written strictly in Devanagari script"))
+        assertTrue(sys.contains("ONLY the final translated text"))
+
+        val user = GeminiPromptBuilder.buildTextTranslateUserPrompt("aap abhi kahan ho", "Marathi")
+        assertTrue(user.contains("Marathi"))
+        assertTrue(user.contains("aap abhi kahan ho"))
+        assertTrue(user.contains("hard script lock"))
     }
 
     @Test

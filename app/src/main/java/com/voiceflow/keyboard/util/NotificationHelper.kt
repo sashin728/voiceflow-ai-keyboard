@@ -20,6 +20,7 @@ import com.voiceflow.keyboard.ui.MainActivity
 object NotificationHelper {
     const val CHANNEL_RECORDING = "vaaniflow_recording_channel"
     const val CHANNEL_TRANSCRIPT = "vaaniflow_transcript_channel"
+    const val CHANNEL_TRANSLATION = "vaaniflow_translation_channel"
     const val NOTIFICATION_ID_RECORDING = 1001
     const val NOTIFICATION_ID_TRANSCRIPT = 1002
     const val NOTIFICATION_ID_MEETING = 1003
@@ -48,8 +49,18 @@ object NotificationHelper {
             setShowBadge(true)
         }
 
+        val translationChannel = NotificationChannel(
+            CHANNEL_TRANSLATION,
+            context.getString(R.string.notif_channel_translation_name),
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = context.getString(R.string.notif_channel_translation_desc)
+            setShowBadge(true)
+        }
+
         manager.createNotificationChannel(recordingChannel)
         manager.createNotificationChannel(transcriptChannel)
+        manager.createNotificationChannel(translationChannel)
     }
 
     fun buildRecordingNotification(
@@ -213,6 +224,33 @@ object NotificationHelper {
 
         try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_MEETING, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun showTranslatedMessageNotification(
+        context: Context,
+        appLabel: String,
+        sender: String,
+        translatedText: String,
+        targetLanguage: String,
+        notificationId: Int
+    ) {
+        if (!canPostNotifications(context)) return
+        ensureChannels(context)
+
+        val preview = translatedText.trim().take(260)
+        val notification = NotificationCompat.Builder(context, CHANNEL_TRANSLATION)
+            .setSmallIcon(R.drawable.ic_notification_mic)
+            .setContentTitle("$sender ($appLabel → $targetLanguage)")
+            .setContentText(preview)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
         } catch (_: SecurityException) {
         }
     }

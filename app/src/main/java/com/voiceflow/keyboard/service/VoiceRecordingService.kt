@@ -69,8 +69,15 @@ class VoiceRecordingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                val language = intent.getStringExtra(EXTRA_LANGUAGE) ?: "Hinglish"
-                val tone = intent.getStringExtra(EXTRA_TONE) ?: "Clean"
+                val appPrefs = com.voiceflow.keyboard.data.prefs.AppPreferences.getInstance(this)
+                val language = intent.getStringExtra(EXTRA_LANGUAGE)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: appPrefs.getActiveLanguage()
+                val tone = intent.getStringExtra(EXTRA_TONE)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: appPrefs.getActiveTone()
                 val whisperBoost = intent.getBooleanExtra(EXTRA_WHISPER_BOOST, false)
                 val entryType = intent.getStringExtra(EXTRA_ENTRY_TYPE) ?: RecordingType.DICTATION
                 val meetingTitle = intent.getStringExtra(EXTRA_MEETING_TITLE)

@@ -3,6 +3,7 @@ package com.voiceflow.keyboard.ui
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -50,12 +51,14 @@ import com.voiceflow.keyboard.data.prefs.AppPreferences
 import com.voiceflow.keyboard.service.TranscriptionCoordinator
 import com.voiceflow.keyboard.service.VoiceFlowController
 import com.voiceflow.keyboard.service.VoiceRecordingService
+import com.voiceflow.keyboard.translator.FloatingTranslateBubbleService
 import com.voiceflow.keyboard.ui.audio.AudioPlayerManager
 import com.voiceflow.keyboard.ui.screens.HistoryScreen
 import com.voiceflow.keyboard.ui.screens.MeetingScreen
 import com.voiceflow.keyboard.ui.screens.SettingsScreen
 import com.voiceflow.keyboard.ui.screens.SetupScreen
 import com.voiceflow.keyboard.ui.screens.SetupStatus
+import com.voiceflow.keyboard.ui.screens.TranslatorPermissionStatus
 import com.voiceflow.keyboard.ui.theme.VfAccentCyan
 import com.voiceflow.keyboard.ui.theme.VfBgObsidian
 import com.voiceflow.keyboard.ui.theme.VfPrimaryDim
@@ -131,10 +134,17 @@ private fun VaaniFlowCompanionApp(
     var setupStatus by remember {
         mutableStateOf(readSetupStatus(context, settings.apiKeyConfigured))
     }
+    var translatorStatus by remember {
+        mutableStateOf(readTranslatorStatus(context))
+    }
 
     fun refreshSetupStatus() {
         prefs.refreshSnapshot()
         setupStatus = readSetupStatus(context, prefs.getApiKey().isNotBlank())
+        translatorStatus = readTranslatorStatus(context)
+        if (prefs.isScreenTranslateBubbleEnabled() && translatorStatus.overlayGranted) {
+            FloatingTranslateBubbleService.show(context)
+        }
     }
 
     LaunchedEffect(settings.apiKeyConfigured) {
@@ -358,6 +368,46 @@ private fun VaaniFlowCompanionApp(
                     SettingsScreen(
                         prefs = prefs,
                         settings = settings,
+                        translatorStatus = translatorStatus,
+                        onRequestOverlayPermission = {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            context.startActivity(intent)
+                        },
+                        onOpenAccessibilitySettings = {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        },
+                        onOpenNotificationListenerSettings = {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        },
+                        onToggleFloatingBubble = { enable ->
+                            if (enable) {
+                                if (!PermissionHelper.canDrawOverlays(context)) {
+                                    prefs.setScreenTranslateBubbleEnabled(true)
+                                    showMessage("Grant Overlay permission to display the floating bubble.")
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:${context.packageName}")
+                                        )
+                                    )
+                                } else {
+                                    prefs.setScreenTranslateBubbleEnabled(true)
+                                    FloatingTranslateBubbleService.show(context)
+                                    if (!PermissionHelper.isAccessibilityServiceEnabled(context)) {
+                                        showMessage("Tip: enable Accessibility to read screen text on tap.")
+                                    } else {
+                                        showMessage("Floating Translate Bubble enabled.")
+                                    }
+                                }
+                            } else {
+                                prefs.setScreenTranslateBubbleEnabled(false)
+                                FloatingTranslateBubbleService.hide(context)
+                                showMessage("Floating Translate Bubble hidden.")
+                            }
+                        },
                         onShowMessage = ::showMessage
                     )
                 }
@@ -406,3 +456,10 @@ private fun readSetupStatus(context: Context, apiKeyConfigured: Boolean): SetupS
     imeSelected = PermissionHelper.isVoiceFlowImeSelected(context),
     apiKeyConfigured = apiKeyConfigured
 )
+
+private fun readTranslatorStatus(context: Context): TranslatorPermissionStatus =
+    TranslatorPermissionStatus(
+        overlayGranted = PermissionHelper.canDrawOverlays(context),
+        accessibilityGranted = PermissionHelper.isAccessibilityServiceEnabled(context),
+        notificationListenerGranted = PermissionHelper.isNotificationListenerEnabled(context)
+    )

@@ -195,25 +195,30 @@ class TranscriptionCoordinator(context: Context) {
                 tone = record.tone
             )
 
+            val styledTranscript = com.voiceflow.keyboard.ime.UnicodeFontTransformer.transform(
+                transcript,
+                prefs.getActiveFontStyle()
+            )
+
             val autoCopy = prefs.isAutoCopyToClipboardEnabled()
             var insertedIntoField = false
             if (deliverToIme) {
                 insertedIntoField = withContext(Dispatchers.Main) {
-                    VoiceFlowController.tryCommitToActiveIme(transcript)
+                    VoiceFlowController.tryCommitToActiveIme(styledTranscript)
                 }
             }
 
             val shouldCopyToClipboard = autoCopy || (deliverToIme && !insertedIntoField)
             if (shouldCopyToClipboard) {
                 withContext(Dispatchers.Main) {
-                    ClipboardHelper.copyText(appContext, transcript)
+                    ClipboardHelper.copyText(appContext, styledTranscript)
                 }
             }
 
             if (deliverToIme && !insertedIntoField && notifyWhenCopiedOutsideIme) {
-                NotificationHelper.showTranscriptCopiedNotification(appContext, transcript)
+                NotificationHelper.showTranscriptCopiedNotification(appContext, styledTranscript)
             } else if (!deliverToIme && notifyWhenCopiedOutsideIme && shouldCopyToClipboard) {
-                NotificationHelper.showTranscriptCopiedNotification(appContext, transcript)
+                NotificationHelper.showTranscriptCopiedNotification(appContext, styledTranscript)
             }
 
             if (updateKeyboardUi) {
